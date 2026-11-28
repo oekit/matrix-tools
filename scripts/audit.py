@@ -1511,17 +1511,19 @@ def _fetch_raw_gomod(org: str, repo: str) -> str | None:
     """读 {org}/{repo}@main 的 go.mod 文本；404 → None（无 go.mod，非漂移）。
 
     瞬时网络抖动（TLS handshake / read timeout，实测 raw.githubusercontent
-    抖动期约 40% 单次失败率）重试 3 次、间隔 1s/2s 退避——判不了 ≠ 通过，
-    但抖动也不该把整张 audit 打红；3 次全挂才判 _RawGoModUnavailable。
+    抖动期 15%~40% 单次失败率）重试 5 次、间隔 1s/2s/4s/8s 退避——判不了 ≠
+    通过，但抖动也不该把整张 audit 打红（#352 首版 3 次仍被单仓 3 连挂打红：
+    40% 失败率下单仓 3 连挂 ≈6%，25 仓连跑几乎必现；5 次后单仓全挂 ≈1%）。
+    5 次全挂才判 _RawGoModUnavailable。
     """
     import time
     import urllib.error
     import urllib.request
     url = f"https://raw.githubusercontent.com/{org}/{repo}/main/go.mod"
     last: BaseException | None = None
-    for attempt in range(3):
+    for attempt in range(5):
         if attempt:
-            time.sleep(2 ** (attempt - 1))     # 1s, 2s
+            time.sleep(2 ** (attempt - 1))     # 1s, 2s, 4s, 8s
         try:
             with urllib.request.urlopen(url, timeout=15) as r:
                 return r.read().decode("utf-8", "replace")
