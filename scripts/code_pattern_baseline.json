@@ -1,0 +1,707 @@
+{
+  "_readme": [
+    "代码模式机检存量基线（ratchet，matrix-tools gate B1）——判据本体在 scripts/code_pattern_gate.py。",
+    "键 = repo + file + rule + key（key 是符号名或行内容哈希，**不含行号**：行号漂移不改键）。",
+    "违例不在表内 ⇒ audit 判红；违例修掉 ⇒ 删对应条目（燃尽台账；失效条目 audit 只 ⚠ 不判红）。",
+    "新增存量想进表必须带 reason（为什么现状可接受 / 整改方向），随 PR 人工审阅——不接受无理由入表。",
+    "维护：python3 scripts/code_pattern_gate.py --dump 看当前全部违例（只读）。"
+  ],
+  "entries": [
+    {
+      "repo": "authx",
+      "file": "authz/authztest/contract.go",
+      "rule": "R3",
+      "key": "RunStore",
+      "reason": "存量：authztest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func(i int) {"
+    },
+    {
+      "repo": "authx",
+      "file": "authz/authztest/contract.go",
+      "rule": "R3",
+      "key": "RunRegistry",
+      "reason": "存量：authztest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "bootstrap",
+      "file": "app.go",
+      "rule": "R2",
+      "key": "8aa13f1fd6f7",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = a.TryGoBackground(name, fn)"
+    },
+    {
+      "repo": "bootstrap",
+      "file": "worker.go",
+      "rule": "R1",
+      "key": "*WorkerManager.Close",
+      "reason": "存量：Close() 无 ctx/error（另有 CloseTimeout(d) 等待形态承担有界关停）——燃尽中；改签名属 breaking",
+      "hint": "func (w *WorkerManager) Close()"
+    },
+    {
+      "repo": "concurrency",
+      "file": "async/runner.go",
+      "rule": "R2",
+      "key": "7d4d123c0be0",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = guarded(r.report(context.Background(), \"\"), fn)"
+    },
+    {
+      "repo": "concurrency",
+      "file": "async/safe.go",
+      "rule": "R2",
+      "key": "230a4e98d783",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = guarded(rp, fn)"
+    },
+    {
+      "repo": "concurrency",
+      "file": "async/safe.go",
+      "rule": "R2",
+      "key": "ed929881a877",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = guarded(globalReport(context.Background(), \"\"), fn)"
+    },
+    {
+      "repo": "concurrency",
+      "file": "async/safe.go",
+      "rule": "R2",
+      "key": "f02af22cfa76",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = guarded(globalReport(context.Background(), \"\"), func() {"
+    },
+    {
+      "repo": "concurrency",
+      "file": "async/safe.go",
+      "rule": "R2",
+      "key": "98a0b91fcd30",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = guarded(globalReport(context.Background(), task), fn)"
+    },
+    {
+      "repo": "concurrency",
+      "file": "async/supervisor/group.go",
+      "rule": "R2",
+      "key": "e89c65b96c13",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = sup.Wait()"
+    },
+    {
+      "repo": "concurrency",
+      "file": "loop/loop.go",
+      "rule": "R3",
+      "key": "watchProcessSignals",
+      "reason": "存量：裸 go func（信号监听协程无 recover；concurrency 仓只有 async 包是 GoSafe 豁免面）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "concurrency",
+      "file": "ratelimit/keyed.go",
+      "rule": "R1",
+      "key": "*KeyedLimiterOf[K].Close",
+      "reason": "存量：限流器注册表 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (kl *KeyedLimiterOf[K]) Close()"
+    },
+    {
+      "repo": "concurrency",
+      "file": "ratelimit/keyed_ttl_registry.go",
+      "rule": "R1",
+      "key": "*keyedTTLRegistry[K,E].Close",
+      "reason": "存量：TTL 注册表 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (r *keyedTTLRegistry[K, E]) Close()"
+    },
+    {
+      "repo": "concurrency",
+      "file": "ratelimit/lockout.go",
+      "rule": "R1",
+      "key": "*LockoutOf[K].Close",
+      "reason": "存量：lockout 表 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (l *LockoutOf[K]) Close()"
+    },
+    {
+      "repo": "concurrency",
+      "file": "singleflight/singleflight.go",
+      "rule": "R3",
+      "key": "*Flight[T].DoChan",
+      "reason": "存量：裸 go func ×2（leader 执行体经 runLeader 收编但本字面量无 recover）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "core",
+      "file": "config/dotenv.go",
+      "rule": "R2",
+      "key": "59ff7d401534",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = os.Setenv(k, v)"
+    },
+    {
+      "repo": "core",
+      "file": "lifecycle/ready_probe.go",
+      "rule": "R2",
+      "key": "a2a35c7064d2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.Close()"
+    },
+    {
+      "repo": "data",
+      "file": "twolevel/twolevel.go",
+      "rule": "R1",
+      "key": "*TwoLevelCache[T].Close",
+      "reason": "存量：幂等全在被委托方（busSub.release 内置 Once、local.Close 带 closeOnce，方法注释有说明），方法体无 Once——燃尽中",
+      "hint": "func (c *TwoLevelCache[T]) Close(ctx context.Context) error"
+    },
+    {
+      "repo": "etcdx",
+      "file": "distlock/locker.go",
+      "rule": "R1",
+      "key": "*EtcdLocker.Close",
+      "reason": "存量：per-entry releasing 标志防重入（账本内单飞），方法体无 Once——燃尽中",
+      "hint": "func (l *EtcdLocker) Close(ctx context.Context) error"
+    },
+    {
+      "repo": "etcdx",
+      "file": "internal/testutil/etcd.go",
+      "rule": "R2",
+      "key": "18b8a0c30d55",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = s.cli.Close()"
+    },
+    {
+      "repo": "etcdx",
+      "file": "registry/configstore.go",
+      "rule": "R1",
+      "key": "*ConfigStore.Close",
+      "reason": "存量：委托 reg.closeAll()（关闭动作在被委托方），方法体无 Once——燃尽中",
+      "hint": "func (c *ConfigStore) Close(_ context.Context) error"
+    },
+    {
+      "repo": "etcdx",
+      "file": "registry/registrar.go",
+      "rule": "R1",
+      "key": "*Registrar.Close",
+      "reason": "存量：closed 标志 + 锁内复位账本实现幂等，方法体无 Once——燃尽中",
+      "hint": "func (r *Registrar) Close(ctx context.Context) error"
+    },
+    {
+      "repo": "etcdx",
+      "file": "registry/subscriber.go",
+      "rule": "R1",
+      "key": "*Subscriber.Close",
+      "reason": "存量：委托 reg.closeAll()（关闭动作在被委托方），方法体无 Once——燃尽中",
+      "hint": "func (s *Subscriber) Close(_ context.Context) error"
+    },
+    {
+      "repo": "gormx",
+      "file": "subquery.go",
+      "rule": "R2",
+      "key": "a27df7e09979",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = db.AddError(err)"
+    },
+    {
+      "repo": "httpx",
+      "file": "httpx.go",
+      "rule": "R1",
+      "key": "*Client.Close",
+      "reason": "存量：Close() 无 ctx/error（底层 hertz v0.10.6 只有 CloseIdleConnections，见方法注释）——燃尽中",
+      "hint": "func (c *Client) Close()"
+    },
+    {
+      "repo": "httpx",
+      "file": "options.go",
+      "rule": "R4b",
+      "key": "WithDialFunc(dialers)",
+      "reason": "存量：dialers[0] 只取第一个（len>0 守卫），多传的 dialer 被静默丢弃——燃尽中；改 for range 或拒绝多参",
+      "hint": "func WithDialFunc(fn network.DialFunc, dialers ...network.Dialer) ClientOption "
+    },
+    {
+      "repo": "httpx",
+      "file": "retry_backoff.go",
+      "rule": "R2",
+      "key": "0aac7d47e5c2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = timex.SleepContext(contextx.OrBackground(ctx), d)"
+    },
+    {
+      "repo": "httpx",
+      "file": "roundtripper.go",
+      "rule": "R1",
+      "key": "*roundTripper.Close",
+      "reason": "存量：roundTripper 关停无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (rt *roundTripper) Close()"
+    },
+    {
+      "repo": "httpx",
+      "file": "ssrf.go",
+      "rule": "R2",
+      "key": "a2a35c7064d2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.Close()"
+    },
+    {
+      "repo": "httpx",
+      "file": "ssrf.go",
+      "rule": "R2",
+      "key": "dd07b9fdc362",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.SetDeadline(time.Now().Add(budget))"
+    },
+    {
+      "repo": "kitex",
+      "file": "bootstrap.go",
+      "rule": "R2",
+      "key": "5d93ce9393d0",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = ln.Close()"
+    },
+    {
+      "repo": "kitex",
+      "file": "internal/e2e/echoserver.go",
+      "rule": "R2",
+      "key": "5d93ce9393d0",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = ln.Close()"
+    },
+    {
+      "repo": "kitex",
+      "file": "internal/e2e/echoserver.go",
+      "rule": "R3",
+      "key": "StartEchoServer",
+      "reason": "存量：e2e 示例服务器的裸 go func ×2（演示代码，非库路径）——燃尽中；改 async.GoSafe 或补 recover",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "kitex",
+      "file": "internal/e2e/echoserver.go",
+      "rule": "R2",
+      "key": "a0ad8711d484",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = c.Close()"
+    },
+    {
+      "repo": "logx",
+      "file": "std.go",
+      "rule": "R4b",
+      "key": "NewStdLogger(level)",
+      "reason": "存量：level[0] 只取第一个（len==0 走默认），多传的 level 被静默丢弃——燃尽中；改 for range 或显式单参",
+      "hint": "func NewStdLogger(service string, level ...Level) Logger "
+    },
+    {
+      "repo": "middleware",
+      "file": "contrib/pprof.go",
+      "rule": "R4b",
+      "key": "RegisterDebugGroup(token)",
+      "reason": "存量：token[0] 只取第一个（len>0 守卫），多传的 token 被静默丢弃——燃尽中；改 for range 或显式单参",
+      "hint": "func RegisterDebugGroup(g *route.RouterGroup, prefix string, token ...string) "
+    },
+    {
+      "repo": "middleware",
+      "file": "contrib/swaggerv2.go",
+      "rule": "R2",
+      "key": "e22dfbc01ecb",
+      "reason": "存量：`_ = prefix` 非 error 赋值（注释说明上游无此配置项；保守入基线）——燃尽中",
+      "hint": "_ = prefix"
+    },
+    {
+      "repo": "network",
+      "file": "conn/manager.go",
+      "rule": "R2",
+      "key": "02208f552156",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = nc.Close()"
+    },
+    {
+      "repo": "network",
+      "file": "sshx/dial.go",
+      "rule": "R2",
+      "key": "a2a35c7064d2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.Close()"
+    },
+    {
+      "repo": "network",
+      "file": "sshx/dial.go",
+      "rule": "R2",
+      "key": "2101251082fa",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.SetDeadline(time.Time{})"
+    },
+    {
+      "repo": "network",
+      "file": "wsutil/broadcaster.go",
+      "rule": "R2",
+      "key": "4c8ea5ddd4c2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = reg.conn.Close()"
+    },
+    {
+      "repo": "network",
+      "file": "wsutil/broadcaster.go",
+      "rule": "R2",
+      "key": "bba5cf2104f8",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))"
+    },
+    {
+      "repo": "network",
+      "file": "wsutil/broadcaster.go",
+      "rule": "R1",
+      "key": "*Broadcaster.Close",
+      "reason": "存量：wsutil 广播器 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (b *Broadcaster) Close()"
+    },
+    {
+      "repo": "network",
+      "file": "wsutil/broadcaster.go",
+      "rule": "R2",
+      "key": "a2a35c7064d2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.Close()"
+    },
+    {
+      "repo": "network",
+      "file": "wsutil/outbox.go",
+      "rule": "R1",
+      "key": "*Outbox.Close",
+      "reason": "存量：wsutil 发件箱 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (o *Outbox) Close()"
+    },
+    {
+      "repo": "nns-endpoint",
+      "file": "grpc.go",
+      "rule": "R1",
+      "key": "*GRPCEndpointFactory.Close",
+      "reason": "存量：nns-endpoint 工厂 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (f *GRPCEndpointFactory) Close()"
+    },
+    {
+      "repo": "nns-endpoint",
+      "file": "http.go",
+      "rule": "R1",
+      "key": "*HTTPEndpointFactory.Close",
+      "reason": "存量：nns-endpoint 工厂 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (f *HTTPEndpointFactory) Close()"
+    },
+    {
+      "repo": "nns-endpoint",
+      "file": "pool.go",
+      "rule": "R4b",
+      "key": "NewGRPCPool(maxSize)",
+      "reason": "存量：maxSize[0] 取值；len>1 已 panic fail-fast（不属静默丢弃，Option 总则①合规），形态同族登记——燃尽中",
+      "hint": "func NewGRPCPool(maxSize ...int) *GRPCPool "
+    },
+    {
+      "repo": "nns-endpoint",
+      "file": "pool.go",
+      "rule": "R1",
+      "key": "*GRPCPool.Close",
+      "reason": "存量：连接池 Close() 无 ctx/error——燃尽中；改签名属 breaking",
+      "hint": "func (p *GRPCPool) Close()"
+    },
+    {
+      "repo": "pkg",
+      "file": "cache/singleflight.go",
+      "rule": "R1",
+      "key": "*SingleFlightCache[T].Close",
+      "reason": "存量：条件委托 inner.Close（接口静态判不出幂等）+ 兜底 nil，方法体无 Once——燃尽中（被委托方若无守卫由本规则另行点名）",
+      "hint": "func (sf *SingleFlightCache[T]) Close(ctx context.Context) error"
+    },
+    {
+      "repo": "pkg",
+      "file": "cache/singlevalue.go",
+      "rule": "R1",
+      "key": "*SingleValue[T].Close",
+      "reason": "存量：纯委托 local.Close（被委托方 LocalCache 带 closeOnce），方法体无自身 Once——燃尽中",
+      "hint": "func (sv *SingleValue[T]) Close(ctx context.Context) error"
+    },
+    {
+      "repo": "pkg",
+      "file": "container/queue.go",
+      "rule": "R1",
+      "key": "*Queue[T].Close",
+      "reason": "存量：Queue.Close() 无 ctx/error（幂等由 closed 标志保证）——燃尽中；改签名属 breaking",
+      "hint": "func (q *Queue[T]) Close()"
+    },
+    {
+      "repo": "pkg",
+      "file": "distlock/withlock.go",
+      "rule": "R2",
+      "key": "83700e2c4740",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = ReleaseUncancelable(ctx, locker, key, ownerID)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/group_windows.go",
+      "rule": "R2",
+      "key": "17f5befbc8d5",
+      "reason": "存量：`_ = mode` 疑非 error 赋值（保守入基线）——燃尽中；确认后改显式丢弃写法",
+      "hint": "_ = mode"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/memlimit_linux.go",
+      "rule": "R2",
+      "key": "013f3037de61",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = removeMemGroup(context.Background(), dir)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/memlimit_linux.go",
+      "rule": "R2",
+      "key": "132fe4c781c2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = os.Remove(rest)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/memlimit_linux.go",
+      "rule": "R2",
+      "key": "927c6487b21c",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = os.WriteFile(filepath.Join(base, \"cgroup.procs\"), []byte(strconv.Itoa(done)), 0o600)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx.go",
+      "rule": "R2",
+      "key": "296a195b2832",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = cmd.Process.Kill()"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx.go",
+      "rule": "R2",
+      "key": "920aeb193497",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = cmd.Wait()"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx_unix.go",
+      "rule": "R2",
+      "key": "2163a13e23fe",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = syscall.Kill(-p.Pid, syscall.SIGKILL)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx_unix.go",
+      "rule": "R2",
+      "key": "66dfa09615e5",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = syscall.Kill(t.pid, sig)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx_unix.go",
+      "rule": "R2",
+      "key": "8db762c220fb",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = syscall.Kill(-rootPgid, sig)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx_unix.go",
+      "rule": "R2",
+      "key": "e08bf8e2299a",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = syscall.Kill(-pgid, sig)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/procx_windows.go",
+      "rule": "R2",
+      "key": "6ec0f5e17947",
+      "reason": "存量：`_ = grace` 疑非 error 赋值（保守入基线）——燃尽中；确认后改显式丢弃写法",
+      "hint": "_ = grace"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/rundetailed.go",
+      "rule": "R2",
+      "key": "53462babe826",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = group.kill(killForceful)"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/rundetailed.go",
+      "rule": "R2",
+      "key": "920aeb193497",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = cmd.Wait()"
+    },
+    {
+      "repo": "pkg",
+      "file": "procx/rundetailed.go",
+      "rule": "R2",
+      "key": "b00bdcf40baf",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = stdinPipe.Close()"
+    },
+    {
+      "repo": "pkg",
+      "file": "singleflighttest/contract.go",
+      "rule": "R3",
+      "key": "runWaiterCtxCancel",
+      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "pkg",
+      "file": "singleflighttest/contract.go",
+      "rule": "R3",
+      "key": "runPanic",
+      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "pkg",
+      "file": "singleflighttest/contract.go",
+      "rule": "R3",
+      "key": "runForget",
+      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "pkg",
+      "file": "singleflighttest/contract.go",
+      "rule": "R3",
+      "key": "runForgetRace",
+      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "pkg",
+      "file": "singleflighttest/contract.go",
+      "rule": "R3",
+      "key": "runNilCtx",
+      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "pkg",
+      "file": "urlguard/urlguard.go",
+      "rule": "R2",
+      "key": "a2a35c7064d2",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = conn.Close()"
+    },
+    {
+      "repo": "redisx",
+      "file": "ratelimit/periodlimit.go",
+      "rule": "R1",
+      "key": "*PeriodLimit.Close",
+      "reason": "存量：stop/clear 疑幂等但方法体无 Once 守卫——燃尽中（验证幂等后加 Once 或说明）",
+      "hint": "func (l *PeriodLimit) Close(_ context.Context) error"
+    },
+    {
+      "repo": "redisx",
+      "file": "ratelimit/tokenlimit.go",
+      "rule": "R1",
+      "key": "*TokenLimiter.Close",
+      "reason": "存量：stop() 疑幂等但方法体无 Once 守卫——燃尽中（验证幂等后加 Once 或说明）",
+      "hint": "func (l *TokenLimiter) Close(_ context.Context) error"
+    },
+    {
+      "repo": "timertask",
+      "file": "cron/cron.go",
+      "rule": "R2",
+      "key": "c563dcdcba1a",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = s.fireAttempt(ctx, planID, at, 1)"
+    },
+    {
+      "repo": "timertask",
+      "file": "lifecycle.go",
+      "rule": "R3",
+      "key": "DrainWorkers",
+      "reason": "存量：关停排空协程无 recover（崩在关停路径最恶时机）——燃尽中；改 async.GoSafe",
+      "hint": "go func() {"
+    },
+    {
+      "repo": "timertask",
+      "file": "redis/redis.go",
+      "rule": "R2",
+      "key": "72ca57500c86",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = bestEffortRedisTimeout(\"requeue_claim_shutdown\", requeueShutdownWindow, func(ctx context.Context"
+    },
+    {
+      "repo": "timertask",
+      "file": "redis/redis.go",
+      "rule": "R2",
+      "key": "0837afbdd67b",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = bestEffortRedisTimeout(\"get_retry_count\", bestEffortTimeout, func(callCtx context.Context) error"
+    },
+    {
+      "repo": "timertask",
+      "file": "redis/redis.go",
+      "rule": "R2",
+      "key": "267f396ad5cd",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = bestEffortRedisTimeout(op, bestEffortTimeout, fn)"
+    },
+    {
+      "repo": "timertask",
+      "file": "redis/redis_reliable.go",
+      "rule": "R2",
+      "key": "624a3f8c78ad",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = bestEffortRedisTimeout(\"requeue_leases_shutdown\", requeueShutdownWindow, func(ctx context.Contex"
+    },
+    {
+      "repo": "tracing",
+      "file": "init.go",
+      "rule": "R2",
+      "key": "848b2efc31d5",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = prev.tracerProvider.Shutdown(abandonCtx)"
+    },
+    {
+      "repo": "tracing",
+      "file": "init.go",
+      "rule": "R2",
+      "key": "d5bad4c5532b",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = prevMP.meterProvider.Shutdown(abandonCtx)"
+    },
+    {
+      "repo": "tracing",
+      "file": "init.go",
+      "rule": "R2",
+      "key": "43160bd586bc",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = tp.Shutdown(context.Background())"
+    },
+    {
+      "repo": "tracing",
+      "file": "init.go",
+      "rule": "R2",
+      "key": "9481efabb3d8",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = mp.Shutdown(context.Background())"
+    },
+    {
+      "repo": "tracing",
+      "file": "otlphttp.go",
+      "rule": "R2",
+      "key": "43160bd586bc",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = tp.Shutdown(context.Background())"
+    },
+    {
+      "repo": "workflow",
+      "file": "hook_manager.go",
+      "rule": "R2",
+      "key": "470ba1b15b41",
+      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
+      "hint": "_ = m.afterRun(ctx, r, err, m.Len())"
+    }
+  ]
+}
