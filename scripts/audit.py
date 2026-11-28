@@ -1508,19 +1508,32 @@ class _RawGoModUnavailable(Exception):
 
 
 def _fetch_raw_gomod(org: str, repo: str) -> str | None:
-    """读 {org}/{repo}@main 的 go.mod 文本；404 → None（无 go.mod，非漂移）。"""
+    """读 {org}/{repo}@main 的 go.mod 文本；404 → None（无 go.mod，非漂移）。
+
+    瞬时网络抖动（TLS handshake / read timeout，实测 raw.githubusercontent
+    抖动期约 40% 单次失败率）重试 3 次、间隔 1s/2s 退避——判不了 ≠ 通过，
+    但抖动也不该把整张 audit 打红；3 次全挂才判 _RawGoModUnavailable。
+    """
+    import time
     import urllib.error
     import urllib.request
     url = f"https://raw.githubusercontent.com/{org}/{repo}/main/go.mod"
-    try:
-        with urllib.request.urlopen(url, timeout=15) as r:
-            return r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise _RawGoModUnavailable(f"HTTP {e.code}") from e
-    except (urllib.error.URLError, OSError) as e:
-        raise _RawGoModUnavailable(e) from e
+    last: BaseException | None = None
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2 ** (attempt - 1))     # 1s, 2s
+        try:
+            with urllib.request.urlopen(url, timeout=15) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            last = e                           # 5xx 也重试（网关瞬时错误）
+        except (urllib.error.URLError, OSError) as e:
+            last = e
+    if isinstance(last, urllib.error.HTTPError):
+        raise _RawGoModUnavailable(f"HTTP {last.code}") from last
+    raise _RawGoModUnavailable(last) from last
 
 
 def check_bom_floor_gate():
