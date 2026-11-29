@@ -32,6 +32,7 @@ from verify_site_copy import check_counts as site_check_counts, check_llms_cover
 import subpkg_claims  # noqa: E402  子包口径的提取层（与 DESC 子包自测共用同一份提取结果）
 import gen_matrix_go  # noqa: E402  （只用它的退出码契约 EXIT_* / classify_check）
 import dep_gate  # noqa: E402  （分层无环门禁，2026-11-27 P1；只用 classify 契约）
+import code_pattern_gate  # noqa: E402  （代码模式机检 gate B1：Close/_ = /go func/裸 Option）
 from install_lines import check_readme_install_lines, nested_units_of  # noqa: E402
 from verify_release_units import (check_llms_units, check_section_consistency,  # noqa: E402
                                   check_filesystem_oracle, derive_nested_versions,
@@ -695,6 +696,35 @@ for _i, repo in enumerate(MODULES, 1):
     except Exception as e:  # noqa: BLE001
         # ⚠️ **不可用 ⇒ 判红**（口径同 gate_unavailable：判不了 ≠ 通过）
         issues.append(gate_unavailable("嵌套安装行判据", e))
+
+# ---------- 代码模式机检（gate B1，2026-11-29） ----------
+# 为什么（2026-11-28 存量审计定性）：rules.py HARD_RULES_MD 的四条硬规则
+# （Close(ctx) error + sync.Once / 禁 `_ =` 忽略 error / 禁裸 go func / 禁裸
+# Option）此前**只有 prose、零机检** ⇒ 存量 51 个 Close 方法仅 29% 合规、
+# 58 处 `_ =`（13 仓）、32 处裸 go func、1 处裸 Option——与 dep_gate「零执行
+# 承诺」同一定性，判据本体与豁免理由单源在 code_pattern_gate.py。
+# **ratchet 口径（不是 day-one red）**：存量违例登记在
+# scripts/code_pattern_baseline.json（键 = repo+文件+规则+符号/行内容哈希，
+# **不含行号**），本门禁只对**不在基线里**的新增违例判红——make audit 是 23 仓
+# 必跑 CI、无旁路，day-one red 会把它钉死在存量上。基线**失效条目只 ⚠ 不判红**：
+# 对侧仓把存量修掉是好消息，不该打红无关的 matrix-tools PR（燃尽可见即可）。
+progress("阶段 2.5/7 代码模式机检（code_pattern_gate：Close / _ = / go func / 裸 Option）")
+try:
+    _cpg = code_pattern_gate.run(Path(BASE), list(MODULES))
+    for _u in _cpg.unreadable:
+        # ⚠️ 读不到 ⇒ 判红（#79：判不了 ≠ 通过；仓检出失败在阶段 2 已点名，这里
+        # 是同一事实从本门禁视角再记一次——本门禁没扫到 = 本门禁无结论）。
+        issues.append(gate_unavailable("代码模式机检（code_pattern_gate）", RuntimeError(_u)))
+    for _v in _cpg.new:
+        issues.append(_v.message())
+    if _cpg.total:
+        print(f"  · 代码模式机检：违例 {_cpg.total} 条（存量基线 {_cpg.baselined} / "
+              f"新增 {len(_cpg.new)}；按规则 {dict(sorted(_cpg.by_rule.items()))}）"
+              f"——基线 scripts/code_pattern_baseline.json，燃尽即删条目")
+    for _s in _cpg.stale:
+        print(f"  ⚠ 代码模式机检基线失效（违例已修/文件已改，删掉该条目）：{_s}")
+except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红，不许静默跳过（#79）
+    issues.append(gate_unavailable("代码模式机检（code_pattern_gate）", e))
 
 # ---------- 门面壳同步（data 八壳 ← 源包导出符号） ----------
 # 「源仓新增导出符号时本壳需同步」的跟版税此前靠人记（2026-10-16 曾漏
