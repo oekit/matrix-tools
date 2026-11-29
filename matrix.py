@@ -81,6 +81,12 @@ NESTED_MODULES = [
      "desc": "go-redis 的 OpenTelemetry 追踪装饰器（InstrumentTracing 显式接入）——go-redis 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28 治理拆分，全矩阵零仓 import）"},
     {"repo": "core", "path": "transport/hertzbridge", "module": "github.com/oekit/core/transport/hertzbridge",
      "desc": "Hertz RequestContext/Header → core/transport 抽象的适配单源（middleware#177/#180、hertz#216）——cloudwego/hertz 重依赖隔离在此，core 基础层根模块零框架依赖（2026-11-28 治理拆分）"},
+    {"repo": "hertz", "path": "crudh", "module": "github.com/oekit/hertz/crudh",
+     "desc": "框架无关 CRUD Service 的 hertz HTTP handler 适配（gormx/crud 消费）——gorm/gormx 重依赖隔离在此，hertz 框架仓根零数据层依赖（2026-11-29 治理拆分，hertz#401）"},
+    {"repo": "hertz", "path": "validatorh", "module": "github.com/oekit/hertz/validatorh",
+     "desc": "hertz 请求校验 handler（底层 authx/validator）——authx 身份层重依赖隔离在此，hertz 框架仓根零身份层依赖（2026-11-29 治理拆分，hertz#401）"},
+    {"repo": "hertz", "path": "health/redischeck", "module": "github.com/oekit/hertz/health/redischeck",
+     "desc": "go-redis 健康检查器（Degraded 软依赖口径）——go-redis 重依赖隔离在此，hertz 框架仓根零 Redis 依赖（2026-11-29 治理拆分，hertz#401；包级隔离自 #216 起升级为模块级）"},
 ]
 
 # 对外计数口径（唯一出处，站点文案与审计门禁都以此为准）
