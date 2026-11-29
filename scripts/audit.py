@@ -1568,7 +1568,14 @@ def check_bom_floor_gate():
         if text is None:
             continue          # 文档/站点仓，无 go.mod
         for msg in scan_bom_floor_violations(floors, {repo: text}):
-            check(False, f"oagentkit/{msg}（oagentkit 侧跑 bump_dep_floors 追平）")
+            # ⚠ 可见不阻塞（与 reverse_floors #267 裁决同口径）：追平动作在
+            # 对侧 org（bump_dep_floors），❌ 会把本侧 CI 钉死在对侧行动上——
+            # 本函数此前对 oagentkit 消费方判红，与阶段 1 reverse_floors 的
+            # ⚠ 口径矛盾（2026-11-29 治理发版波实测：BOM 抬地板后 oagentkit
+            # 尚未追平 ⇒ 本侧 matrix-tools 全部 PR 被钉死）。矩阵内仓（上面
+            # 的 MODULES 循环）保持 ❌ 严格——本地 align_floors 即可清。
+            print(f"⚠ oagentkit/{msg}（oagentkit 侧跑 bump_dep_floors 追平；"
+                  f"可见不阻塞——对侧义务不钉本侧 CI）")
 
 
 check_bom_floor_gate()
