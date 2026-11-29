@@ -68,3 +68,6 @@
 | kitex | `observability/tracing/instrumentation/kitexotel` | Kitex 的 OpenTelemetry tracing 接入——client/server suite + metainfo 透传（obs-opentelemetry 重依赖隔离在此，kitex 根仓回归零… | `go get github.com/oekit/kitex/observability/tracing/instrumentation/kitexotel@latest` |
 | kitex | `istio` | Kitex 的 xDS / Proxyless / Istio 集成桥接——xDS 资源管理器 + 动态熔断（kitex-contrib/xds 重依赖隔离在此，kitex 根仓回归零 apache/thrift） | `go get github.com/oekit/kitex/istio@latest` |
 | kitex | `cmd/thrift2openapi` | thrift IDL（api.* 注解体系）→ OpenAPI 3.0 文档生成器（thriftgo 真 parser，go install 即用）——替换各服务手搓 regex… | `go get github.com/oekit/kitex/cmd/thrift2openapi@latest` |
+| tracing | `gormotel` | GORM 的 OpenTelemetry 追踪插件（db.Use 显式挂载）——gorm/sqlite 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28 治理拆分，全矩阵零仓 import） | `go get github.com/oekit/tracing/gormotel@latest` |
+| tracing | `redisotel` | go-redis 的 OpenTelemetry 追踪装饰器（InstrumentTracing 显式接入）——go-redis 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28… | `go get github.com/oekit/tracing/redisotel@latest` |
+| core | `transport/hertzbridge` | Hertz RequestContext/Header → core/transport 抽象的适配单源（middleware#177/#180、hertz#216）——cloudwego… | `go get github.com/oekit/core/transport/hertzbridge@latest` |
