@@ -75,6 +75,12 @@ NESTED_MODULES = [
      "desc": "Kitex 的 xDS / Proxyless / Istio 集成桥接——xDS 资源管理器 + 动态熔断（kitex-contrib/xds 重依赖隔离在此，kitex 根仓回归零 apache/thrift）"},
     {"repo": "kitex", "path": "cmd/thrift2openapi", "module": "github.com/oekit/kitex/cmd/thrift2openapi",
      "desc": "thrift IDL（api.* 注解体系）→ OpenAPI 3.0 文档生成器（thriftgo 真 parser，go install 即用）——替换各服务手搓 regex 解析脚本（kitex#124；thrift 解析器依赖隔离在此）"},
+    {"repo": "tracing", "path": "gormotel", "module": "github.com/oekit/tracing/gormotel",
+     "desc": "GORM 的 OpenTelemetry 追踪插件（db.Use 显式挂载）——gorm/sqlite 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28 治理拆分，全矩阵零仓 import）"},
+    {"repo": "tracing", "path": "redisotel", "module": "github.com/oekit/tracing/redisotel",
+     "desc": "go-redis 的 OpenTelemetry 追踪装饰器（InstrumentTracing 显式接入）——go-redis 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28 治理拆分，全矩阵零仓 import）"},
+    {"repo": "core", "path": "transport/hertzbridge", "module": "github.com/oekit/core/transport/hertzbridge",
+     "desc": "Hertz RequestContext/Header → core/transport 抽象的适配单源（middleware#177/#180、hertz#216）——cloudwego/hertz 重依赖隔离在此，core 基础层根模块零框架依赖（2026-11-28 治理拆分）"},
 ]
 
 # 对外计数口径（唯一出处，站点文案与审计门禁都以此为准）
