@@ -71,3 +71,6 @@
 | tracing | `gormotel` | GORM 的 OpenTelemetry 追踪插件（db.Use 显式挂载）——gorm/sqlite 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28 治理拆分，全矩阵零仓 import） | `go get github.com/oekit/tracing/gormotel@latest` |
 | tracing | `redisotel` | go-redis 的 OpenTelemetry 追踪装饰器（InstrumentTracing 显式接入）——go-redis 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28… | `go get github.com/oekit/tracing/redisotel@latest` |
 | core | `transport/hertzbridge` | Hertz RequestContext/Header → core/transport 抽象的适配单源（middleware#177/#180、hertz#216）——cloudwego… | `go get github.com/oekit/core/transport/hertzbridge@latest` |
+| hertz | `crudh` | 框架无关 CRUD Service 的 hertz HTTP handler 适配（gormx/crud 消费）——gorm… | `go get github.com/oekit/hertz/crudh@latest` |
+| hertz | `validatorh` | hertz 请求校验 handler（底层 authx/validator）——authx 身份层重依赖隔离在此，hertz 框架仓根零身份层依赖（2026-11-29 治理拆分，hertz#401） | `go get github.com/oekit/hertz/validatorh@latest` |
+| hertz | `health/redischeck` | go-redis 健康检查器（Degraded 软依赖口径）——go-redis 重依赖隔离在此，hertz 框架仓根零 Redis 依赖（2026-11-29 治理拆分，hertz#401；包级隔离自 #216… | `go get github.com/oekit/hertz/health/redischeck@latest` |
