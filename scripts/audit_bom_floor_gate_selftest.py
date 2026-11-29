@@ -70,7 +70,35 @@ require (
 """
 
 
+def test_cross_org_warn_not_red() -> None:
+    """跨 org 消费方落后必须是 ⚠ 警告、不得 check(False)（2026-11-29 实测矛盾）。
+
+    背景：reverse_floors #267 裁决「追平在对侧 org，❌ 会把本侧 CI 钉死在
+    对侧行动上」（⚠ 可见不阻塞）；check_bom_floor_gate 的 oagentkit 循环
+    此前却判红——BOM 抬地板后 oagentkit 尚未追平 ⇒ 本侧 matrix-tools 全部
+    PR 被钉死。两处对同一事实判定相反，以 #267 裁决为准。
+    """
+    src = (HERE / "audit.py").read_text(encoding="utf-8")
+    m = re.search(
+        r"for repo in OAGENTKIT_REPOS:.*?(?=^check_bom_floor_gate\(\))",
+        src, re.S | re.M)
+    if not m:
+        FAILURES.append("audit.py 里找不到 check_bom_floor_gate 的 oagentkit 循环——判据面漂移")
+        print("  ✗ 跨 org 判定面：oagentkit 循环找不到")
+        return
+    body = m.group(0)
+    if 'check(False, f"oagentkit/' in body:
+        FAILURES.append("oagentkit 消费方落后被 check(False) 判红——与 reverse_floors #267 的 ⚠ 口径矛盾（对侧义务不钉本侧 CI）")
+        print("  ✗ 跨 org 判定面：oagentkit 落后仍判红")
+    elif 'print(f"⚠ oagentkit/' not in body:
+        FAILURES.append("oagentkit 消费方落后既不判红也没输出 ⚠ 警告——静默放过（判不了 ≠ 通过的反面：判得了也不可见）")
+        print("  ✗ 跨 org 判定面：⚠ 警告输出缺失")
+    else:
+        print("  ✓ 跨 org 判定面：oagentkit 落后 = ⚠ 警告不阻塞（#267 口径）")
+
+
 def main() -> None:
+    test_cross_org_warn_not_red()
     f = load_funcs()
     floors = f["parse_bom_floors"](BOM_TEXT)
     check(floors == {"pkg": "v0.37.1", "logx": "v0.8.6",
