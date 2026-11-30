@@ -524,6 +524,89 @@ def case_C5_old_api_shape_no_longer_compiles(gmg=gen_matrix_go) -> None:
                 f"旧写法 oekit.Versions[...] 必须编译不过（破坏属实），实得 rc={r.returncode}")
 
 
+BREAKINGOF_SEMANTICS_MAIN = textwrap.dedent("""
+    package main
+
+    import (
+        "fmt"
+        "os"
+
+        bom "example.invalid/bom"
+    )
+
+    func main() {
+        // 已知模块、没有破坏性变更 ⇒ 非 nil 的空切片
+        known := bom.BreakingOf("github.com/oekit/boot/plain")
+        // 已知模块、有破坏性变更 ⇒ 有条目
+        withBrk := bom.BreakingOf("github.com/oekit/boot")
+        // 未收录模块 ⇒ nil
+        unknown := bom.BreakingOf("github.com/oekit/not-a-module")
+        fail := false
+        if known == nil {
+            fmt.Println("FAIL: 已知且无 breaking 的模块返回了 nil（应为空切片）")
+            fail = true
+        }
+        if len(known) != 0 {
+            fmt.Println("FAIL: 已知且无 breaking 的模块返回了条目")
+            fail = true
+        }
+        if len(withBrk) == 0 {
+            fmt.Println("FAIL: 已知且有 breaking 的模块返回了空")
+            fail = true
+        }
+        if unknown != nil {
+            fmt.Println("FAIL: 未收录模块没有返回 nil")
+            fail = true
+        }
+        if fail {
+            os.Exit(1)
+        }
+        fmt.Println("OK")
+    }
+""")
+
+
+def case_C6_breakingof_known_module_is_empty_not_nil(gmg=gen_matrix_go) -> None:
+    """#287：BreakingOf 必须区分「已知且无记录」（非 nil 空切片）与「未收录」（nil）。
+
+    旧写法只读稀疏的 breakingSnapshot ⇒ 两者都返回 nil ⇒ 同一事实两个表示
+    （Matrix()[i].Breaking 给 []，BreakingOf 给 null）⇒ 消费方按文档用 nil
+    识别「未收录」时会误判已知模块。
+    """
+    if shutil.which("go") is None:
+        _record("C6", True, "")
+        print("  ⚠ 跳过 C6（PATH 里没有 go 工具链）")
+        return
+    mods = _fixture_modules()
+    mods.append({"repo": "boot", "path": "github.com/oekit/boot/plain",
+                 "version": "v0.1.0", "go": "1.24.0", "nested": True,
+                 "breaking": []})
+    files = gmg.render(mods, "v0.2.0", "2026-01-01T00:00:00Z")
+    files["matrix.go"] = gmg.gofmt_text(files["matrix.go"])
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        pkg = root / "bom"
+        pkg.mkdir()
+        (pkg / "go.mod").write_text("module example.invalid/bom\n\ngo 1.24\n",
+                                    encoding="utf-8")
+        (pkg / "matrix.go").write_text(files["matrix.go"], encoding="utf-8")
+        main = root / "main"
+        main.mkdir()
+        (main / "go.mod").write_text(
+            "module example.invalid/main\n\ngo 1.24\n\n"
+            "require example.invalid/bom v0.0.0\n\n"
+            "replace example.invalid/bom => ../bom\n", encoding="utf-8")
+        (main / "main.go").write_text(BREAKINGOF_SEMANTICS_MAIN, encoding="utf-8")
+        env = dict(**__import__("os").environ)
+        env["GOFLAGS"] = "-mod=mod"
+        env["GOPROXY"] = "off"
+        r = subprocess.run(["go", "run", "."], cwd=main,
+                           capture_output=True, text=True, env=env)
+        _record("C6", r.returncode == 0,
+                f"BreakingOf 必须区分「已知且无记录」(非 nil 空切片) 与「未收录」(nil)；"
+                f"rc={r.returncode} out={r.stdout.strip()[:200]} err={r.stderr.strip()[:300]}")
+
+
 # ── 幽灵/误打 tag（matrix-tools#294，事故记录 #290）────────────────────────
 def make_ghost_repo(root: Path, name: str) -> Path:
     """含幽灵 tag 的 fixture 仓（#290 形态：别仓的 tag 被打到本仓）。
@@ -620,6 +703,8 @@ CASES = [
      case_C4_generated_go_compiles_and_is_race_free, ["C4"]),
     ("C5 破坏点属实：旧写法 oekit.Versions[...] 编译不过",
      case_C5_old_api_shape_no_longer_compiles, ["C5"]),
+    ("C6 #287：BreakingOf 区分「已知且无记录」(非 nil 空切片) 与「未收录」(nil)",
+     case_C6_breakingof_known_module_is_empty_not_nil, ["C6"]),
     ("G1 #294：纯幽灵子路径 ⇒ 跳过不进 BOM（不硬失败）",
      case_G1_pure_ghost_subpath_not_enumerated, ["G1"]),
     ("G2 #294：幽灵 tag 跳过、同子路径回退真 tag（牙齿：旧写法选幽灵）",
@@ -708,6 +793,24 @@ def _mutate_ghost_not_skipped():
     )])
 
 
+def _mutate_breakingof_known_returns_nil():
+    """#287 退回旧写法：BreakingOf 只读稀疏快照 ⇒「已知且无记录」也返回 nil。"""
+    return _load_mutated("gmg_mut_breakingof_nil", [(
+        '''        "func BreakingOf(module string) []Breaking {",
+        "\\tif brk, ok := breakingSnapshot[module]; ok {",
+        "\\t\\treturn copyBreaking(brk)",
+        "\\t}",
+        "\\tif _, known := versionsSnapshot[module]; known {",
+        "\\t\\treturn []Breaking{}",
+        "\\t}",
+        "\\treturn nil",
+        "}",''',
+        '''        "func BreakingOf(module string) []Breaking {",
+        "\\treturn copyBreaking(breakingSnapshot[module])",
+        "}",''',
+    )])
+
+
 MUTATIONS = [
     ("改造B 退回旧写法：go_floor 一律读 {tag}:go.mod",
      _mutate_go_floor_old_shape, {"B1", "B2"}),
@@ -718,9 +821,11 @@ MUTATIONS = [
     ("改造A 退回旧写法：嵌套模块的 breaking 折叠进宿主",
      _mutate_breaking_folded, {"C1", "C1_render"}),
     ("改造A 退回旧写法：导出可变全局（var Versions / var Matrix）",
-     _mutate_exported_mutable_globals, {"C2", "C4"}),
+     _mutate_exported_mutable_globals, {"C2", "C4", "C6"}),
     ("#294 退回旧写法：幽灵 tag 不跳过（落点缺 go.mod 也照选）",
      _mutate_ghost_not_skipped, {"G1", "G2"}),
+    ("#287 退回旧写法：BreakingOf 只读稀疏快照（已知且无记录也返回 nil）",
+     _mutate_breakingof_known_returns_nil, {"C6"}),
 ]
 
 
