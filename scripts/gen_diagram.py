@@ -67,8 +67,8 @@ PKG_SUBS = [  # pkg 芯片内的微库清单**节选**（完整 33 包清单以 
 THEMES = {
     "light": {
         "bg": "#FFFFFF", "frame": "#E9ECEF", "title": "#1B1F3B", "sub": "#66708A",
-        "badge": "#98A2B3", "svc_fill": "#FFFFFF", "svc_border": "#868E96", "svc_text": "#495057",
-        "desc": "#6B7280", "pkgsub": "#868E96", "chip_fill": "#FFFFFF", "emph_fill": "#DBE4FF", "emph_border": "#4C6EF5", "emph_name": "#2B3FA8",
+        "badge": "#66708A", "svc_fill": "#FFFFFF", "svc_border": "#868E96", "svc_text": "#495057",
+        "desc": "#6B7280", "pkgsub": "#66708A", "chip_fill": "#FFFFFF", "emph_fill": "#DBE4FF", "emph_border": "#4C6EF5", "emph_name": "#2B3FA8",
         "arrows": {"gray": "#868E96", "blue": "#4C6EF5", "teal": "#0CA678", "amber": "#E67700"},
         "schemes": {
             "indigo": {"band": "#F5F8FF", "border": "#BAC8FF", "head": "#3B5BDB", "name": "#364FC7", "note": "#EDF2FF", "notec": "#3B5BDB"},
@@ -193,7 +193,7 @@ def render_svg(theme: str = "light") -> bytes:
     # 页眉
     out.append(f'  <text x="40" y="48" font-size="26" font-weight="700" fill="{P["title"]}">oekit 模块矩阵 · 架构总览</text>')
     out.append(f'  <text x="40" y="74" font-size="13" fill="{P["sub"]}">{n} 个独立发版的 Go 模块（SemVer + 独立 CI）· 依赖自底向上 · github.com/oekit</text>')
-    out.append(f'  <text x="{W - 40}" y="48" font-size="12" fill="{P["badge"]}" text-anchor="end">Go 1.25+ · MIT</text>')
+    out.append(f'  <text x="{W - 40}" y="48" font-size="12" fill="{P["badge"]}" text-anchor="end">Go 1.26+ · MIT</text>')
     # 你的服务
     out.append(f'  <rect x="{BAND_X}" y="96" width="{BAND_W}" height="56" rx="10" fill="{P["svc_fill"]}" stroke="{P["svc_border"]}" stroke-dasharray="6 4"/>')
     out.append(f'  <text x="620" y="130" font-size="15" font-weight="600" fill="{P["svc_text"]}" text-anchor="middle">你的服务 · 业务微服务（Hertz HTTP / Kitex RPC）</text>')

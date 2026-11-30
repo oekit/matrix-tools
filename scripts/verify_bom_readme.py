@@ -18,7 +18,7 @@ README 是最后一个没人守的对外计数面。
 
 ## 判据（每条锚在唯一事实上，不锚在猜测上）
 
-  1. **badge 在场且正确**：`badge/modules-N-` 的 N == len(MODULES)。
+  1. **badge 在场且正确**：`badge/modules-N-` 或 `badge/repos-N-`（#282 改名形态）的 N == len(MODULES)。
      缺 badge 也红（承诺在场——计数声明不许静默消失，同 dep_gate 承诺句纪律）。
   2. **prose 在场且正确**：「N 个活跃模块仓库」的 N == len(MODULES)。
   3. **架构总览表集合**：`## 架构总览` 区块内表格行里的 `github.com/oekit/<name>`
@@ -63,7 +63,7 @@ EXIT_VIOLATION = 1
 EXIT_UNREADABLE = 2
 
 # badge：shields.io 形态 modules-<N>-
-_BADGE_RE = re.compile(r"badge/modules-(\d+)-")
+_BADGE_RE = re.compile(r"badge/(?:modules|repos)-(\d+)-")
 # prose：「24 个活跃模块仓库」（COUNT_UNITS 的 matrix_modules 单位）
 _PROSE_RE = re.compile(r"(\d+)\s*个\s*活跃模块仓库")
 # 架构总览区块
