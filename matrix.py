@@ -64,6 +64,8 @@ NESTED_MODULES = [
      "desc": "Kitex 日志后端桥接——把 logx.Logger 适配为 Kitex klog.FullLogger（依赖隔离，logx 根包不引 kitex）"},
     {"repo": "timertask", "path": "redis", "module": "github.com/oekit/timertask/redis",
      "desc": "timertask 的 Redis 后端——RedisBackend/ShardManager 与可靠投递，go-redis 隔离在此，根包零 redis 依赖（v0.2.0 起）"},
+    {"repo": "nns", "path": "nacos", "module": "github.com/oekit/nns/nacos",
+     "desc": "nns 的 Nacos 门面构造——nnsnacos.New（自 nns v0.12.0 迁入的焊点：Nacos 焊死的门面构造，签名与行为逐字迁移），nacos-sdk-go v2 + alibaba 全树隔离在此，nns 根保持零第三方（nns#289，治理审计 §1.2）"},
     {"repo": "registry", "path": "nacosimpl", "module": "github.com/oekit/registry/nacosimpl",
      "desc": "Nacos SPI 实现——Discoverer/ConfigStore/Registrar 基于 nacos-sdk-go v2（nacos-sdk 重依赖隔离在此，registry 根仓零 nacos-sdk）"},
     {"repo": "registry", "path": "nacos", "module": "github.com/oekit/registry/nacos",
