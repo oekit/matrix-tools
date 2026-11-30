@@ -216,6 +216,89 @@ def main() -> int:
     expect_replacement("replacement 指向不存在的包目录",
                        "github.com/oekit/pkg/ghost.Exported", True)
 
+    # ── symbol 级 // Deprecated: 注册面（2026-11-28 治理审计）──
+    def build_sym_repo(root: Path, manifest_extra: str, with_marker: bool = True):
+        """造 alpha 包：一个带 // Deprecated: 标记的导出符号（可选）+ 可追加的 symbols 段。"""
+        root.mkdir(parents=True, exist_ok=True)
+        d = root / "alpha"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "doc.go").write_text(
+            "// Package alpha 测试包。" + NL + "//" + NL
+            + "// 生命周期: Stable——测试用标记。" + NL + "package alpha" + NL,
+            encoding="utf-8")
+        marker = ("// OldWay 旧入口。" + NL + "//" + NL
+                  + "// Deprecated: 已迁移到 NewWay（测试用）。" + NL) if with_marker else ""
+        (d / "sym.go").write_text(
+            "package alpha" + NL + NL + marker
+            + "func OldWay() {}" + NL + NL
+            + "func NewWay() {}" + NL,
+            encoding="utf-8")
+        manifest = ("# 测试清单" + NL + NL + "version: 1" + NL + NL
+                    + "packages:" + NL
+                    + "  - pkg: alpha" + NL
+                    + "    level: Stable" + NL
+                    + "    since: v0.1.0" + NL
+                    + "    reason: 测试用理由" + NL)
+        if manifest_extra:
+            manifest += manifest_extra
+        (root / "api-lifecycle.yaml").write_text(manifest, encoding="utf-8")
+        return root
+
+    def expect_sym(name, manifest_extra, with_marker, want_red, mutate=None):
+        tmp = Path(tempfile.mkdtemp(prefix="apilife_"))
+        try:
+            repo = build_sym_repo(tmp / "pkg", manifest_extra, with_marker)
+            if mutate:
+                mutate(repo)
+            probs = check(repo)
+            if want_red and not probs:
+                FAILURES.append(f"{name}: 期望判红，实际判绿")
+                print(f"  ✗ {name}: 期望判红，实际判绿")
+            elif not want_red and probs:
+                FAILURES.append(f"{name}: 期望判绿，实际判红：{probs}")
+                print(f"  ✗ {name}: 期望判绿，实际判红 {probs}")
+            else:
+                print(f"  ✓ {name}: {'判红' if want_red else '判绿'}"
+                      + (f"（{probs[0][:56]}）" if probs else ""))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    SYM_OK = ("symbols:" + NL
+              + "  - pkg: alpha" + NL
+              + "    symbol: OldWay" + NL
+              + "    since: v0.2.0" + NL
+              + "    reason: 已迁移到 NewWay（测试用）" + NL
+              + "    replacement: github.com/oekit/pkg/alpha.NewWay" + NL)
+
+    expect_sym("symbol 标记+登记+替代指向齐全（判绿）", SYM_OK, True, False)
+    expect_sym("symbol 有标记无登记（判红——退役必须注册移除计划）", "", True, True)
+    expect_sym("symbol 有登记无标记（判红——登记与标记必须同处）", SYM_OK, False, True)
+    expect_sym("symbol 登记缺 replacement（判红）",
+               SYM_OK.replace("    replacement: github.com/oekit/pkg/alpha.NewWay" + NL, ""),
+               True, True)
+    expect_sym("symbol 登记缺 reason（判红）",
+               SYM_OK.replace("    reason: 已迁移到 NewWay（测试用）" + NL, ""),
+               True, True)
+    expect_sym("symbol 登记指向不存在的符号（判红）",
+               SYM_OK.replace("symbol: OldWay", "symbol: Ghost")
+                     .replace("replacement: github.com/oekit/pkg/alpha.NewWay",
+                              "replacement: github.com/oekit/pkg/alpha.NewWay"),
+               True, True)
+    expect_sym("symbol since 形态非法（判红）",
+               SYM_OK.replace("since: v0.2.0", "since: 0.2"),
+               True, True)
+    expect_sym("symbol 替代指向 stdlib 形态（判绿）",
+               SYM_OK.replace("replacement: github.com/oekit/pkg/alpha.NewWay",
+                              "replacement: stdlib:alpha.NewWay"),
+               True, False)
+    expect_sym("symbol stdlib 替代形态非法（判红）",
+               SYM_OK.replace("replacement: github.com/oekit/pkg/alpha.NewWay",
+                              "replacement: stdlib:Alpha.NewWay"),
+               True, True)
+    expect_sym("symbol 幽灵包登记（判红）",
+               SYM_OK.replace("- pkg: alpha", "- pkg: ghost"),
+               True, True)
+
     # 清单不存在 ⇒ 退出码 2（判不了 ≠ 通过）
     tmp = Path(tempfile.mkdtemp(prefix="apilife_"))
     try:

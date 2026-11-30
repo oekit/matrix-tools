@@ -51,10 +51,11 @@ SKIP_DIRS = {"testdata", "vendor", "node_modules", ".git"}
 
 
 class Entry:
-    __slots__ = ("pkg", "level", "since", "reason", "replacement")
+    __slots__ = ("pkg", "level", "since", "reason", "replacement", "symbol")
 
-    def __init__(self, pkg: str):
+    def __init__(self, pkg: str, symbol: str = ""):
         self.pkg = pkg
+        self.symbol = symbol      # 非空 ⇒ symbol 级条目（// Deprecated: 注册面）
         self.level = ""
         self.since = ""
         self.reason = ""
@@ -75,6 +76,7 @@ def parse_manifest(path: Path):
     entries = []
     cur = None
     in_packages = False
+    in_symbols = False
     for raw in lines:
         line = raw.rstrip()
         stripped = line.strip()
@@ -82,6 +84,7 @@ def parse_manifest(path: Path):
             continue
         if not line.startswith(" "):
             in_packages = stripped == "packages:"
+            in_symbols = stripped == "symbols:"
             if stripped.startswith("version:"):
                 try:
                     version = int(stripped.split(":", 1)[1].strip())
@@ -89,7 +92,33 @@ def parse_manifest(path: Path):
                     return None
             cur = None
             continue
-        if not in_packages:
+        if not in_packages and not in_symbols:
+            continue
+        if in_symbols:
+            # symbol 级条目：- pkg: X / symbol: Y + since/reason/replacement
+            m = re.match(r"^-\s*pkg:\s*(\S+)\s*$", stripped)
+            if m:
+                cur = Entry(m.group(1))
+                entries.append(cur)
+                continue
+            if cur is None:
+                continue
+            m = re.match(r"^(symbol|since|reason|replacement):\s*(.*)$", stripped)
+            if m:
+                key, val = m.group(1), m.group(2).strip()
+                if key == "symbol":
+                    cur.symbol = val
+                elif key == "since":
+                    cur.since = val
+                elif key == "reason":
+                    cur.reason = val
+                elif key == "replacement":
+                    cur.replacement = val
+                else:
+                    return None
+                continue
+            if cur.reason and stripped and not stripped.startswith("-"):
+                cur.reason += " " + stripped
             continue
         m = re.match(r"^-\s*pkg:\s*(\S+)\s*$", stripped)
         if m:
@@ -317,6 +346,53 @@ def declared_names(pkg_dir):
     return names, unreadable
 
 
+def scan_deprecated_symbols(root: Path):
+    """扫描 symbol 级 `// Deprecated:` 标记 ⇒ {(包相对路径, 符号名): 文件名}。
+
+    口径：`// Deprecated:` 出现在**紧邻声明之前的注释块**里（Go 官方退役
+    惯例），从标记行向下找第一条非注释非空行，取其声明名（func/type/var/
+    const，含接收者方法）。散落在函数体内部同型注释不算（不是 godoc 承载处）。
+
+    读不到的文件记进 unreadable（判不了 ≠ 通过）。
+    """
+    hits = {}
+    unreadable = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        rel_pkg = Path(dirpath).relative_to(root).as_posix()
+        if rel_pkg == ".":
+            rel_pkg = ""
+        for fn in sorted(filenames):
+            if not fn.endswith(".go") or fn.endswith("_test.go"):
+                continue
+            f = Path(dirpath) / fn
+            try:
+                lines = f.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                unreadable.append(str(f.relative_to(root)))
+                continue
+            for i, ln in enumerate(lines):
+                if not re.match(r"^\s*//\s*Deprecated:", ln):
+                    continue
+                # 向下找声明行（跳过注释/空行，最多 40 行——godoc 块不会更长）
+                for j in range(i + 1, min(i + 40, len(lines))):
+                    nxt = lines[j]
+                    if not nxt.strip() or nxt.lstrip().startswith("//"):
+                        continue
+                    m = re.match(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)", nxt)
+                    if not m:
+                        m = re.match(r"^(?:type|var|const)\s+([A-Za-z_][A-Za-z0-9_]*)", nxt)
+                    if m:
+                        key = (rel_pkg, m.group(1))
+                        if key in hits and hits[key] != str(f.relative_to(root)):
+                            # 同一符号两处 Deprecated 标记：仍登记，判据按「至少一处」放行，
+                            # 但重复本身由 manifest 双向判据兜住（不在此处判红）。
+                            pass
+                        hits[key] = str(f.relative_to(root))
+                    break
+    return hits, unreadable
+
+
 def check_replacements(repo, entries):
     """Deprecated 条目的替代指向必须真实存在（对齐 kernel checkReplacements）。
 
@@ -359,9 +435,11 @@ def check(repo: Path) -> list:
     version, entries = parsed
     if version != 1:
         probs.append("清单 version = %d，本门禁只认 1" % version)
-    # 自洽性
+    # 自洽性（包级——symbol 级条目在下方 symbols 段单独判）
     seen = set()
     for e in entries:
+        if e.symbol:
+            continue
         if not e.pkg:
             probs.append("清单里有一条登记没有 pkg")
             continue
@@ -378,9 +456,9 @@ def check(repo: Path) -> list:
             probs.append("%s: Deprecated 必须给 replacement，否则调用方没有迁移路径" % e.pkg)
         if e.level != "Deprecated" and e.replacement:
             probs.append("%s: 只有 Deprecated 条目才能带 replacement" % e.pkg)
-    # 覆盖：清单 ↔ 生产包集合（双向）
+    # 覆盖：清单 ↔ 生产包集合（双向；symbol 条目不参与包覆盖——它不给包定级）
     actual = discover_packages(repo)
-    manifest_set = {e.pkg for e in entries}
+    manifest_set = {e.pkg for e in entries if not e.symbol}
     actual_set = set(actual)
     for d in actual:
         if d not in manifest_set:
@@ -390,7 +468,7 @@ def check(repo: Path) -> list:
             probs.append("%s: 清单登记的包不存在（或已无生产 .go 文件）——删包要同步删登记" % e.pkg)
     # 标记：清单 level ↔ 包注释标记
     for e in entries:
-        if e.pkg not in actual_set:
+        if e.symbol or e.pkg not in actual_set:
             continue
         hits, _ = scan_markers(repo, e.pkg)
         if len(hits) == 0:
@@ -401,7 +479,69 @@ def check(repo: Path) -> list:
         elif hits[0][0] != e.level:
             probs.append("%s: 包注释标记 %s 与清单 level %s 不一致（判据面在 %s）" % (e.pkg, hits[0][0], e.level, hits[0][1]))
     # 替代指向：符号必须真实存在（对齐 kernel checkReplacements）
-    probs.extend(check_replacements(repo, entries))
+    # 只判包级条目——symbol 级的替代常指向 stdlib（形态不同，在下方单独判）
+    probs.extend(check_replacements(repo, [e for e in entries if not e.symbol]))
+    # ---- symbol 级退役登记（2026-11-28 治理审计：symbol 级 Deprecated 不进
+    # 清单 ⇒ CI 看不见，Stable 包里的退役符号没有注册的移除计划）----
+    sym_entries = [e for e in entries if e.symbol]
+    pkg_entries = [e for e in entries if not e.symbol]
+    seen_sym = set()
+    for e in sym_entries:
+        k = (e.pkg, e.symbol)
+        if k in seen_sym:
+            probs.append("%s.%s: symbols 段重复登记" % k)
+        seen_sym.add(k)
+        if e.pkg not in actual_set:
+            probs.append("symbols %s.%s: 包不在生产包集合（幽灵登记）" % k)
+            continue
+        # symbol 段不设 level：源码的 // Deprecated: 标记本身就是退役信号，
+        # level 只在包级（packages 段）承担定级职责——两处都设反而有两个事实源。
+        if not SINCE_RE.match(e.since):
+            probs.append("symbols %s.%s: since %r 不是 vX.Y.Z 形态" % (k + (e.since,)))
+        if not e.reason:
+            probs.append("symbols %s.%s: reason 为空——退役理由必填" % k)
+        if not e.replacement:
+            probs.append("symbols %s.%s: 退役符号必须给 replacement（迁移路径）" % k)
+        elif e.replacement.startswith("stdlib:"):
+            # stdlib 形态：stdlib:<小写包路径>.<导出符号>（如 stdlib:slices.Contains）。
+            # stdlib 符号存在性不在此验（本机 go doc 依赖工具链版本，判据不绑环境）；
+            # 形态校验防拼错，真实指向由 godoc 文本与迁移文档承载。
+            body = e.replacement[len("stdlib:"):]
+            m = re.match(r"^[a-z][a-z0-9_]*(?:/[a-z][a-z0-9_]*)*\.[A-Z][A-Za-z0-9_]*$", body)
+            if not m:
+                probs.append("symbols %s.%s: stdlib replacement 形态非法（要 stdlib:<小写包>.<导出符号>，如 stdlib:slices.Contains）" % k)
+        else:
+            parts = split_replacement(e.replacement)
+            if parts is None:
+                probs.append("symbols %s.%s: replacement %r 不是「%s/<包>.<导出符号>」也不带 stdlib: 前缀"
+                             % (k + (e.replacement, SELF_MODULE)))
+            else:
+                rel, sym = parts
+                d2 = repo / rel
+                if not d2.is_dir():
+                    probs.append("symbols %s.%s: replacement 指向的包目录 %s 不存在" % (k + (rel,)))
+                else:
+                    names2, unreadable2 = declared_names(d2)
+                    for fn2 in unreadable2:
+                        probs.append("symbols %s: 包目录 %s 的 %s 读不到——替代指向未核对（判不了 ≠ 通过）" % (e.pkg, rel, fn2))
+                    if sym not in names2:
+                        probs.append("symbols %s.%s: replacement 指向的符号 %s 不存在" % (k + (e.replacement,)))
+        # 符号本体必须真实存在
+        names, unreadable = declared_names(repo / e.pkg)
+        for fn in unreadable:
+            probs.append("symbols %s: 包目录 %s 的 %s 读不到——符号存在性未核对（判不了 ≠ 通过）" % (e.pkg, e.pkg, fn))
+        if e.symbol not in names:
+            probs.append("symbols %s.%s: 符号不存在——登记必须指向真的符号" % k)
+    # 双向：源码里的 // Deprecated: 标记必须每处都有登记
+    dep_hits, dep_unreadable = scan_deprecated_symbols(repo)
+    for f in dep_unreadable:
+        probs.append("symbol 退役扫描：%s 读不到——标记面未核对（判不了 ≠ 通过）" % f)
+    for (pkg, sym), fn in sorted(dep_hits.items()):
+        if (pkg, sym) not in seen_sym:
+            probs.append("%s/%s: 源码有 // Deprecated: 标记（%s）但 symbols 段无登记——退役必须注册移除计划（level/since/reason/replacement）" % (pkg, sym, fn))
+    for (pkg, sym) in sorted(seen_sym):
+        if (pkg, sym) not in dep_hits:
+            probs.append("symbols %s/%s: 登记了但源码无 // Deprecated: 标记——登记与标记必须同处（先标再登）" % (pkg, sym))
     return probs
 
 
