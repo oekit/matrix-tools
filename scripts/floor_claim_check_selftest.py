@@ -473,10 +473,23 @@ def run_live() -> bool:
         items, _err = fcc.nested_changelogs(rd)
         for rel, _ in items:
             nested_all.append((rd.name, rel))
-    good = len(nested_all) == 7
+    # 期望值独立重推导（不再硬编码份数——timertask/redis CHANGELOG 落地时
+    # 硬编码 7 过时转红，matrix-tools#361）：枚举器输出必须等于对同一批仓
+    # 独立跑 ls-tree 的全集——守卫点在「静默空返回」回归（枚举器退化成 []
+    # 时两边立刻劈叉），份数随嵌套模块演进自然增长，不再需要跟着改测试。
+    expect = []
+    for rd in fcc.repo_dirs():
+        rc, out = fcc._git(rd, "ls-tree", "-r", "--name-only", "origin/main")
+        if rc != 0:
+            continue
+        for p in out.splitlines():
+            if p.endswith("CHANGELOG.md") and "/" in p:
+                expect.append((rd.name, p))
+    good = sorted(nested_all) == sorted(expect)
     ok &= _record("L1", good)
-    print(f"  L1 {_mark(good)} 嵌套模块 CHANGELOG 应被枚举到 7 份，"
-          f"实得 {len(nested_all)} 份：{[f'{r}/{p}' for r, p in nested_all]}")
+    print(f"  L1 {_mark(good)} 嵌套模块 CHANGELOG 枚举 == ls-tree 独立全集"
+          f"（{len(expect)} 份），实得 {len(nested_all)} 份："
+          f"{[f'{r}/{p}' for r, p in nested_all]}")
 
     # ★ 已更正的那条**不得**再被判成假断言（否定语境过滤的端到端证据）
     try:
