@@ -369,7 +369,7 @@ def _oracle_markers(text: str) -> list[tuple[str, str, str]]:
 
 def check_breaking_oracle():
     """独立 oracle：CHANGELOG 原文里的破坏性标记，必须在 breakingIndex 里被覆盖。"""
-    from gen_versions import breaking_index  # noqa: 延迟导入
+    from gen_versions import breaking_exemptions, breaking_index  # noqa: 延迟导入
 
     all_suspect: list[str] = []
     for repo in MODULES:
@@ -383,6 +383,34 @@ def check_breaking_oracle():
             items = breaking_index(repo)
         except FileNotFoundError:
             continue
+        # 数据质量门的**同源豁免**（oekit#330/#331/#332/#342/#343）：生成器有
+        # 明确排除判据而不入 breakingIndex 的条目（自述零破坏 / 版本未打 tag /
+        # 嵌套首发版 / 自述归属他单元 / 根模块条目镜像进嵌套段），oracle 不再
+        # 要求覆盖——否则每条「零 breaking」都会被本 oracle 当「矩阵漏收」
+        # 永远判红。判据**单源**在 gen_versions._breaking_scan（breaking_
+        # exemptions 返回剔除明细），本函数不复刻第二份判据：#292 的教训是
+        # 「同一判据三处各写一份」必然漂移。oracle 仍独立负责**反向**：
+        # 原文有破坏性标记而矩阵没说。
+        exemptions = []
+        try:
+            exemptions = breaking_exemptions(repo)
+        except FileNotFoundError:
+            pass
+        ex_norm = [(e.get("version", ""), _oracle_norm(e.get("line", ""))[:80])
+                   for e in exemptions]
+
+        def _exempted(ver: str, k: str) -> bool:
+            for ev, en in ex_norm:
+                if not en:
+                    continue
+                # 文本重叠 + 版本对得上（同文本条目可能同时存在「根模块保留版」
+                # 与「嵌套镜像剔除版」，如 logx BaseLogger.Level——只豁免后者）
+                if not (en[:60] in k or k in en):
+                    continue
+                if ev == ver or ev.split(" + ")[0] in (ver or ""):
+                    return True
+            return False
+
         keys = [_oracle_norm(it.get("line", "")) for it in items]
         vers = [it.get("version", "") for it in items]
         sources = [(root / "CHANGELOG.md", "")]
@@ -415,6 +443,8 @@ def check_breaking_oracle():
                     continue
                 k = val[:60]
                 if not k:
+                    continue
+                if _exempted(ver, k):
                     continue
                 if not any(k in kk or kk[:60] in k for kk in keys if kk):
                     check(False, f"{repo}: CHANGELOG 有破坏性标记但 breakingIndex 未覆盖"
