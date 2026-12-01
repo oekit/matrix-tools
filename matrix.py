@@ -95,6 +95,8 @@ NESTED_MODULES = [
      "desc": "Hertz server/client 的 OpenTelemetry tracing 接入——obs-opentelemetry OTel SDK 全树重依赖隔离在此，hertz 框架仓根零 OTel SDK 依赖（2026-12-02 治理拆分，hertz#430；OpenTracing 老生态走 hertztracer）"},
     {"repo": "hertz", "path": "hertztracer", "module": "github.com/oekit/hertz/hertztracer",
      "desc": "Hertz server/client 的 OpenTracing tracing 接入（jaeger/zipkin 老生态）——opentracing-go + hertz-contrib/tracer 重依赖隔离在此，hertz 框架仓根零 OpenTracing 依赖（2026-12-02 治理拆分，hertz#430；OTel 生态走 hertzotel）"},
+    {"repo": "kitex", "path": "nacosgov", "module": "github.com/oekit/kitex/nacosgov",
+     "desc": "Kitex 治理配置客户端（GovernanceConfig/NewClientSuite/NewServerSuite 全族，retry/rpc_timeout/circuit_breaker/limiter 四策略订阅）——nacos-sdk-go 重依赖隔离在此，kitex 框架仓根零 Nacos 依赖（2026-12-02 治理拆分，kitex#376；全矩阵零外部消费方，BREAKING 迁移=改 import 路径）"},
 ]
 
 # 对外计数口径（唯一出处，站点文案与审计门禁都以此为准）
