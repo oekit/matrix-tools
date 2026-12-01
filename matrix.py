@@ -89,6 +89,12 @@ NESTED_MODULES = [
      "desc": "hertz 请求校验 handler（底层 authx/validator）——authx 身份层重依赖隔离在此，hertz 框架仓根零身份层依赖（2026-11-29 治理拆分，hertz#401）"},
     {"repo": "hertz", "path": "health/redischeck", "module": "github.com/oekit/hertz/health/redischeck",
      "desc": "go-redis 健康检查器（Degraded 软依赖口径）——go-redis 重依赖隔离在此，hertz 框架仓根零 Redis 依赖（2026-11-29 治理拆分，hertz#401；包级隔离自 #216 起升级为模块级）"},
+    {"repo": "hertz", "path": "render", "module": "github.com/oekit/hertz/render",
+     "desc": "业务 Render 实现（CSV/JSONRPC/MessagePack）——msgpack 序列化重依赖隔离在此，hertz 框架仓根零 msgpack 依赖（2026-12-02 治理拆分，hertz#430）"},
+    {"repo": "hertz", "path": "hertzotel", "module": "github.com/oekit/hertz/hertzotel",
+     "desc": "Hertz server/client 的 OpenTelemetry tracing 接入——obs-opentelemetry OTel SDK 全树重依赖隔离在此，hertz 框架仓根零 OTel SDK 依赖（2026-12-02 治理拆分，hertz#430；OpenTracing 老生态走 hertztracer）"},
+    {"repo": "hertz", "path": "hertztracer", "module": "github.com/oekit/hertz/hertztracer",
+     "desc": "Hertz server/client 的 OpenTracing tracing 接入（jaeger/zipkin 老生态）——opentracing-go + hertz-contrib/tracer 重依赖隔离在此，hertz 框架仓根零 OpenTracing 依赖（2026-12-02 治理拆分，hertz#430；OTel 生态走 hertzotel）"},
 ]
 
 # 对外计数口径（唯一出处，站点文案与审计门禁都以此为准）
