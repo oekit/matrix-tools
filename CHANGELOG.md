@@ -4,6 +4,80 @@ oekit 模块矩阵的自动化工具：生成器 + 全量审计 + 定时巡检�
 本仓此前无版本化（工具仓，随用随改）；v0.1.0 起建立版本记录，
 以便回执类流程能指向「哪个版本落地了哪次变更」。
 
+## [v0.3.0] — 2026-11-23
+
+- feat: 子包口径的**提取层**（`scripts/subpkg_claims.py`）——「某模块有多少公开子包」这件事**只算一次**：DESC 声明面 + 仓内真实目录两路合成「数字 + 出处」；判定层（`desc_count_selftest.py` / `verify_site_copy.py`）只比对、不自己算 ⇒ 两张脸不可能各算各的（与 oagentkit 侧同形）
+- feat: 站点手写面的「N 合 1」包数判据（`verify_site_copy.check_subpackage_counts`）——站点 CI 只有 VitePress 构建 + 死链检查，`llms.txt` / `docs/guide/*.md` 里的「pkg 38 合 1」过期**无人拦**（原判据只管模块规模 24/12/37 与集合，不管每模块包数）；本判据接进 `audit.py` 的站点面（CI 跑得到），站点仓自己的 Content gate 也会 checkout matrix-tools 跑它
+- feat: 归属判定按**区间间隙**取最近的模块提及——站点一行常有多个模块（能力层表格行 pkg · concurrency · core · kitx），按起点算会把 pkg 的声明归给 concurrency（实测踩过）
+- fix: 未归属的「N 合 1」（同行无模块提及，如代码块注释）**只记账不判红**——主语不确定时判红是**假红**（本仓既有判据对泛用行文也是「跳过而非误报」），但**不许静默**：照样列进报告
+- test: `verify_site_copy_selftest.py` 补 V8/V9/V10 三条用例 + 第二条变异自证（短路「数字 ≠ 事实」分支 ⇒ V8b 必须从红转绿，证明它真在比数字）
+- test: `desc_count_selftest.py` 改用提取层，变异自证迁到提取层模块（**变异对象与实现同处一处**，否则变异改的是副本、判据没被变异到）
+- 实证：新判据上线即抓出**站点真实存量漂移**——`oekit.github.io` README 的能力层表格行与快速开始注释仍写「23 合 1」（实际 38）⇒ 站点 PR #256 修复（**判据的第一个真实猎物**）
+
+## [v0.2.9] — 2026-11-14
+
+- fix: 伪版本 require 正则接受 Go 伪版本形态（#306）——`vX.Y.Z-0.<时间戳>-<sha>` 对矩阵表/地板门禁/align_floors 不再隐身（hertz→core 现场实证），`strip_pseudo` 保守比较口径
+- fix: `verify_version_line` 多层嵌套 tag 解析（#305）——kitexotel 4 层/thrift2openapi 2 层版本线进倒挂判定（18 枚 tag 不再失明）
+- fix: `ledger_write` PR 判别走 REST 面 `has("pull_request")`（#308）——`gh issue view --json isPullRequest` 字段不存在致 fail-closed 全阻断，selftest stub 按真实 gh 字段清单
+- fix: `handoff` open PR 字段集改真 gh 支持面（#309）——`headRefName` 死档删除，分支提示不再静默全灭
+- fix: `flake_scan` git 前置逐条查 returncode + 读 in-flight 登记（#313）——陈旧/错分支测试结果不再冠以「全矩阵扫描」进报告
+- feat: `release_train` 检查面 I（#318）——`--issue` 绑定修复必须是待打 tag 祖先（timertask#217 prewrite→tag→等合入声称劈叉在上游拦截），REST timeline 定位引用 PR（不走 search 索引）
+- feat: `release_train` lint 版本 preflight（oagentkit/matrix-tools#212 同源）——本机 golangci-lint ≠ CI default 即 fail-loud；版本检测裸 `version`+正则（`--format` 在 v2.x CLI 不存在会静默失效）
+- feat: `emit_consumer_upgrade` 下游升级命令生成器（#271）——下游消费方 oekit 地板升级命令单行输出
+- fix: audit 残留引用判据带 `github.com/` 前缀——裸 org 名不再误伤注释事实陈述
+- docs: pkg DESC 31→33 合 1（distlock/reflectx 收编，#316）+ GO_FLOOR_BASE_MAX 1.24→1.26（#307）+ 架构图/svg/模块表随真相源重渲染（伞仓 #193/#194、站点 #223）
+
+## [v0.2.8] — 2026-11-12
+
+- feat: AI 入口 skill 体系（PR #302）——`skills/oekit` 场景选型表（34 场景 × 组合提示 × 红线：限流进程内 vs 分布式、锁 redisx/etcdx 同形互换、配置 core/pkg 分工等跨模块判据单点化）+ `skills/oekit-release`、`oekit-sweep` 流程 skill（release_train / issue_sweep 程序化教训提炼）+ Makefile `install-skills` 用户级软链
+- feat: `scripts/rules.py` 硬规则速览单源——自 gen_agents BODY 字节级提取（旧 BODY 逐字节比对相等），gen_agents 冷启动模板与 skill 红线同源；存量仓 AGENTS.md 不受影响（gen_agents 仅冷启动）
+- feat: `scripts/gen_skill.py` 渲染器——skill 四件（SKILL/rules/modules/pkg）+ `--site` 站点《选型速查》指南同源渲染（site#196）+ `--check` 漂移比对 + 写入型生成器干净树守卫；`gen_skill_selftest.py` 接线 audit.yml
+- feat: audit 新门禁六项——渲染新鲜度（重渲染比对）/ 场景表 mods 死键 / LAYERS 恰好覆盖 MODULES / pkg 速查目录死键 / 兄弟 skill frontmatter 一致性 / 站点 selection.md 新鲜度；站点指南清单补 `selection`
+
+## [v0.2.7] — 2026-11-11
+
+- fix: changelog 文案 lint 空括号判据锚定占位形态——Go 方法名后缀 `Err()`/`Strict()`/`Close()` 空括号不再误报（#286）
+
+- fix: gen_matrix_go 幽灵/误打 tag 跳过——嵌套 tag 落点缺该模块 go.mod 时不再把整个 BOM 生成卡死（#294）：`tag_has_gomod` 判据 + `select_nested_tags` 抽取，幽灵 tag（#290 事故形态：`workflow:v0.2.12`、`tracing:redis/v0.2.19`——别仓的 tag 被打到本仓、落点根本没有那个模块）跳过并告警、不标记 seen、同子路径继续回退更老的真发版点；tag 未 fetch 到仍不下结论（#79「读不到≠没有」），#100「取不到地板绝不兜底」契约原样保留（跳过不是兜底：幽灵 tag 本来就不是有效数据点，选它才是把假数据写进产物）。selftest 新增 G1（纯幽灵子路径不进 BOM）/ G2（幽灵与真 tag 并存取真）/ G3（缺 tag 不下结论）+ 变异体「幽灵 tag 不跳过」精确转红 {G1,G2}（变异自证 6/6）
+
+- fix: 同族误报一并锚定（#289）：`recover()`/`min()` 等无参函数名后缀空括号同样不判残缺（实测 4 tag 全假阳性），独立占位空括号（含半角带空白形态）照拦；与 #286 合并成同一判据（后视排除标识符/成员访问收尾），回归钉 I4e/I4e2/I4f/I4g 四向
+
+- fix: release_train apidiff 检查面 H 的 changelog_section 三参显式 None（#291）——两参调用判 BREAKING 标注必 TypeError，#270 的实现陷在「要么崩、要么 skip」两态，门禁从未产出过一次真实判定；自测 A8/A8b 钉调用形状
+
+- fix: BREAKING 标注判据统一到 gen_versions.has_breaking_annotation 单一判据源（#292：段标题/顶格粗体/条目加粗前缀三形态，case-insensitive）——此前 apidiff 裸 search 被「无破坏性变更」等无关字样假豁免、全小写 breaking 假红，三口径分裂
+
+- fix: land_generator_change 三重缺陷收口（#293）——advisory 键不再被 PRODUCTS 守卫拒（默认运行即崩的存量）、advisory 触发面取消 diff 过滤（矩阵事实输入变更无旁路）、check 模式 todo/advisory 任一非空统一非零退出（原退出码倒挂）
+
+- chore: 幽灵 tag/抢跑 tag 豁免登记进 HISTORIC_SNAPSHOT_EXEMPT（#290 事故四例 + nns#126-#129 收口）：`workflow:v0.2.12`、`tracing:redis/v0.2.19`、`data:v0.21.0`、`workflow:v0.10.1`、`nns:v0.6.0`——tag 快照不可变走名单口径，各条带事故/收口注释
+
+- chore: workflow v0.2.12 发布序列倒挂登记进 version_line_known.json（#290 旁支：误贴 tag 被接受为最新，版本行判据不判倒挂）
+
+- fix(matrix): DESC 真相源全口径 31 合 1（pkg 的 config/tarx/resumable 收口段 + k8s 失权语义回填）——README/AGENTS 文案统一由 gen_tables/refresh_agents_desc 派生，doc_wave 精简版措辞废弃
+
+- fix: gen_matrix_go classify_check 消息取判定行（本 PR 顺手修）——audit 拼 stdout+stderr 后取最后一行被 stderr 过程告警顶掉，真因「BOM 陈旧」被吞、排查方向被指去 #290；过滤 `[gen_matrix_go]` 告警 + 剥行首判定符，A7 补回归
+
+- ci: issue_sweep 自测接线进 audit.yml selftest job（#260 接线门禁——吸收 #278 工具面时漏接）
+
+关联问题单：matrix-tools#286 #289 #290 #291 #292 #293 #294。
+
+## [v0.2.6] — 2026-11-10
+
+- fix: doc_wave 退出码语义——单仓失败记录后继续跑完（半更新消灭），失败/受影响却一无所成 ⇒ 退出码 1（#275）
+- fix: land_generator_change 登记 tables/version-lines/agents-desc 三类 advisory 产物——「无产物待落地」绿灯只在 doc_wave --plan 归零后给出，否则落地顺序指引 + 退出码 1（#276）
+- fix: ledger --issue 的 repo 段允许前导点——oekit/.github 等特殊仓名的 issue 可入账，. 与 .. 路径形态仍拒绝（#280）
+- fix: verify_site_copy/gen_tables 口径表过期数字（7/32、11/36 互不一致）统一 12/37 并标注真相源 release_unit_count()（#279）
+
+## [v0.2.5] — 2026-11-10
+
+- fix: audit 版本事实源默认读**远端** tag + 本地 tag 陈旧比对（#269）——`git fetch origin main` 不更新 tag 的历次假红从源头消除；handoff 同步动作补 `--tags --prune`
+- feat: reverse_floors.py 反向依赖地板核查（#267）——「谁依赖我」：跨 org 消费方 go.mod require vs 本侧远端最新，按**集合**判定落后；404/读不到/登记过期三口径分立；audit 以 ⚠ 可见不阻塞；release_train 收尾提示核查下游（#267 的④）
+- fix: 台账写入器 org 全键化 `org/repo#N`——记错 org 不再静默落账（#268）；`gh issue view` 读 `isPullRequest` ⇒ PR 一律拒绝记成 issue；`--org` 与串里 org 冲突显式报错；新增 `--amend-issue` 主语修正通道；收口复核加键-org 一致性与 PR 主语形态自查；release-only 键同步全键化 `（发版）org/repo@tag`
+- feat: release_train 检查面 H——apidiff 相邻 tag API 面对比（#270）：导出面有不兼容变更而版本节无 BREAKING 标注 ⇒ 红；`--skip-apidiff "理由"` 逃生；判定核自测含双实弹形态与变异自证
+- feat: reverse_floors `--emit <go.mod>` 下游消费方精确 `go get` 升级命令（#271，全量钉最新 / `--diff` 只钉落差；tag 读不到不进命令且显式警告）；gen_versions 新增 `verifiedCombos`——伞仓 BOM 最新 tag 的互洽组合（#272）
+- fix: audit 阶段5 Release 对账改用 release_repos()（MODULES+伞仓，#273）；gen_releases bom_release_notes 缺省 read_at 补 nested 参数（TypeError 实测 BOM Release 造不出）
+- fix: pkg DESC 27→28 合 1 并补 procx（desc_count 存量漂移）；audit 阶段1 预取先过滤本地缺仓（audit_fail_loud 用例1 复绿）
+- test: audit_tag_source_selftest / release_train_apidiff_selftest 新增并接线 audit.yml；ledger_write_selftest +5 用例 +4 变异体
+
 ## [v0.2.4] — 2026-11-08
 
 ### fix: 发版/地板工具链 11 连修（PR #263）+ audit 门禁 9 连修 + DESC 27 合 1（PR #264）

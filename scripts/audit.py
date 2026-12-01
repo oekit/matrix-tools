@@ -2,7 +2,15 @@
 """全矩阵审计：module 行 / 残留引用 / README 门面 / AGENTS / CHANGELOG / 安装行版本 / 矩阵表新鲜度 / 站点。
 用法：
   python3 scripts/audit.py               # 本地检出（MATRIX_BASE 或默认路径）
-  MATRIX_BASE=repos python3 scripts/audit.py --remote-tags   # Actions 克隆布局
+  MATRIX_BASE=repos python3 scripts/audit.py --remote-tags   # Actions 克隆布局（旗子保留，等价于默认）
+
+**版本事实源**（matrix-tools#269）：默认读**远端** tag（canonical HTTPS 优先、
+本地 origin 兜底）。「最新版本」不再取自本地 `git tag -l`——本地 tag 只在
+`git fetch origin --tags` 时更新，日常 `git fetch origin main` **不动 tag** ⇒
+工作树新、tag 旧 ⇒ 本地跑曾经整片假红（实测 69 项）。本地跑**不需要**预
+fetch tag；本地 tag 落后会在报告结论区显式提示（本地 vs 远端逐仓比对）。
+离线跑可显式 `--local-tags` 退回本地 tag 列表——此时事实源是**本地的**，
+报告结论区会显式标注（换事实源必须说清，matrix-tools#79 同族纪律）。
 输出：stdout 报告；发现漂移时 exit 1（供 CI 判定）。"""
 from __future__ import annotations
 import json
@@ -16,19 +24,26 @@ sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
 sys.path.insert(0, str(__file__).rsplit("/", 1)[0])
 from matrix import (  # noqa: E402
     MODULES, ORG, SITE_REPO, STALE_RE, repo_dir, module_line, sibling_deps, latest_tag,
+    local_latest_tag,
     GO_FLOOR_BASE_MAX, GO_FLOOR_BUSINESS_OK, GO_FLOOR_BASE_LAYER, GO_FLOOR_EXEMPT, DESC,
     RemoteReadError, REMOTE_READ_LOG, enable_tag_cache, prefetch_remote_tags, remote_tags,
 )
-from verify_site_copy import check_counts as site_check_counts, check_llms_coverage, check_ghost_roots, count_units  # noqa: E402
+from verify_site_copy import check_counts as site_check_counts, check_llms_coverage, check_ghost_roots, count_units, check_subpackage_counts  # noqa: E402
+import subpkg_claims  # noqa: E402  子包口径的提取层（与 DESC 子包自测共用同一份提取结果）
 import gen_matrix_go  # noqa: E402  （只用它的退出码契约 EXIT_* / classify_check）
+import dep_gate  # noqa: E402  （分层无环门禁，2026-11-27 P1；只用 classify 契约）
+import code_pattern_gate  # noqa: E402  （代码模式机检 gate B1：Close/_ = /go func/裸 Option）
 from install_lines import check_readme_install_lines, nested_units_of  # noqa: E402
 from verify_release_units import (check_llms_units, check_section_consistency,  # noqa: E402
                                   check_filesystem_oracle, derive_nested_versions,
                                   check_nested_version_correspondence)
+from reverse_floors import cross_org_floor_warnings  # noqa: E402  （#267 反向依赖面）
 
 BASE = os.environ.get("MATRIX_BASE", os.path.join(os.path.dirname(__file__), "..", ".."))
 BASE = os.path.abspath(BASE)
-REMOTE_TAGS = "--remote-tags" in sys.argv
+# 版本事实源（#269）：默认**远端**；`--local-tags` 显式退回本地（离线跑用）。
+# `--remote-tags` 保留为兼容旗子（CI 仍传着）——它现在等价于默认，不再有开关意义。
+REMOTE_TAGS = "--local-tags" not in sys.argv
 EXEMPT_QUICKUSE = {"pkg", "kitex-examples"}      # pkg 全文即用法；kitex-examples 有「## 运行」
 EXEMPT_TABLE = set()                              # 矩阵总览表所有仓都必须有
 
@@ -134,8 +149,8 @@ def remote_latest(repo: str) -> str | None:
 
     **缓存**（2026-10-25）：本函数有**四个**调用点（README 安装行 / AGENTS 当前
     版本行 / 站点 versions.json / 嵌套模块父模块地板），而 `matrix.remote_tags()`
-    没有缓存 ⇒ 24 仓 × 4 处 = **96 次** HTTPS 读，实测把审计拖到 7 分钟以上、
-    后台任务 900s 超时。现在同一仓**只读一次**（96 → 24 次），且 24 仓并发预取；
+    没有缓存 ⇒ 每仓 × 4 处 = **N×4 次** HTTPS 读（24 仓时实测 96 次），把审计
+    拖到 7 分钟以上、后台任务 900s 超时。现在同一仓**只读一次**，且全仓并发预取；
     读失败也缓存（失败仓恰恰最慢），但**仍记一条漂移**（口径不变）。
     详见 matrix.py 的 enable_tag_cache。
     """
@@ -146,6 +161,39 @@ def remote_latest(repo: str) -> str | None:
             _remote_fail_recorded.add(repo)
             check(False, f"{e}（该仓版本事实未核对，不能当通过）")
         return None
+
+
+def detect_stale_local_tags(
+        repos, base, local_read=local_latest_tag, remote_read=remote_latest) -> dict[str, tuple[str, str]]:
+    """逐仓比对「本地最新 tag」vs「远端最新 tag」，返回不一致的仓（#269）。
+
+    **为什么要有这道比对**：审计的版本事实源自 #269 起默认读**远端**，本地 tag
+    陈旧不再制造假红——但本地 tag 落后仍要**显式可见**：floor_claim / 发版脚本 /
+    人工核对都会碰本地 tag 列表，`git fetch origin main` 不更新 tag 是历次假红的
+    根源（#246 同族：本地 clone 陈旧 ⇒ 报告不可信）。
+
+    返回 `{repo: (本地最新, 远端最新)}`。读失败的仓不进返回值（那已由
+    remote_latest 的漂移口径单独记账，这里没得比）；本地一个 tag 都没有的仓
+    也**不**算陈旧——CI 的 `--depth 1` clone、全新登记仓天然无本地 tag，全算
+    会把提示变成噪音。比对键是「两边最新 semver 是否一致」，方向不限：落后要
+    提示，本地比远端新也要提示（那通常意味着远端 tag 被删过或本地 tag 是旁支，
+    #269 报告里「安装行是新的、最新是旧的」的反向形态）。
+    """
+    stale: dict[str, tuple[str, str]] = {}
+    for repo in repos:
+        try:
+            remote = remote_read(repo)
+        except RemoteReadError:
+            continue                      # 读失败已单独记漂移（#79 口径），这里没得比
+        if not remote:
+            continue                      # 远端一个 semver tag 都没有，无从比对
+        try:
+            local = local_read(repo, base)
+        except FileNotFoundError:
+            continue                      # 仓不在本地：逐仓检查阶段已单独判红
+        if local and local != remote:
+            stale[repo] = (local, remote)
+    return stale
 
 
 def expected_table(repo: str) -> str:
@@ -176,7 +224,8 @@ GEN_ORDER_HINT = ("｜若本次改的是生成器（gen_versions.py / gen_matrix
 # 那些 tag」时把条目误判为未发布而跳过——那是**门禁假通过**的最典型形态。
 # 本地 CHANGELOG 只会写已发布版本，多报最多是提示重跑生成器，漏报是断链。
 def check_breaking_index(live: dict):
-    from gen_versions import breaking_index, breaking_suspects  # noqa: 延迟导入
+    from gen_versions import (breaking_index, breaking_suspects,  # noqa: 延迟导入
+                              load_breaking_adjudications)
     indexed = {m["module"]: m.get("breakingIndex") or [] for m in live.get("modules", [])}
     for repo in MODULES:
         try:
@@ -200,18 +249,43 @@ def check_breaking_index(live: dict):
             check(False, f"{repo}: breakingIndex 多出 {len(extra)} 条 CHANGELOG 里没有的条目"
                          f"（跑 gen_versions.py）：{sample}{GEN_ORDER_HINT}")
 
-    # 疑似破坏性（机器判不了语义）：不阻塞，但必须显式提示，不能静默吞掉
+    # 疑似破坏性（机器判不了语义）：不阻塞，但必须显式提示，不能静默吞掉。
+    # 人工裁决登记表（matrix-tools#323）：not-breaking 的条目已被
+    # breaking_suspects 过滤；breaking 的条目**仍然出现**在这里（附裁决理由），
+    # 提醒「真破坏还没进 breakingIndex」——真破坏不许被「已登记」静默吞掉。
     suspects = []
-    for repo in MODULES:
+    adjudicated_breaking = []
+    adjudications_ok = True
+    try:
+        load_breaking_adjudications()   # 先验一次，形状坏了别在每个仓重复报
+    except Exception as e:  # noqa: BLE001 —— 判不了 ⇒ 判红，不静默当空表
+        check(False, gate_unavailable("breaking 疑似条目人工裁决登记表", e))
+        adjudications_ok = False
+    for repo in (MODULES if adjudications_ok else []):
         try:
             s = breaking_suspects(repo)
         except FileNotFoundError:
+            continue                    # 仓不在本地：逐仓检查已单独判红
+        except Exception as e:  # noqa: BLE001 —— 读 CHANGELOG 失败 ⇒ 判不了
+            check(False, gate_unavailable(f"{repo}: breaking 疑似条目", e))
             continue
-        if s:
-            suspects.append(f"{repo}×{len(s)}")
+        rest = []
+        for it in s:
+            adj = it.get("adjudication")
+            if adj and adj.get("verdict") == "breaking":
+                adjudicated_breaking.append(
+                    f"{repo} {it.get('version', '')}：{adj.get('reason', '')}")
+            else:
+                rest.append(it)
+        if rest:
+            suspects.append(f"{repo}×{len(rest)}")
     if suspects:
         print(f"  ⚠ 疑似破坏性变更未标注（`**refactor(...)**` / `### Changed` 段等，"
               f"机器判不了语义，请人工确认是否需进 breakingIndex）：{'; '.join(suspects)}")
+    if adjudicated_breaking:
+        print(f"  ⚠ 已裁决为破坏性但源仓 CHANGELOG 未标 BREAKING（登记待补，"
+              f"不静默吞掉；补标后随生成进 breakingIndex）："
+              f"{'; '.join(adjudicated_breaking)}")
 
 
 # ---------- breakingIndex 独立 oracle（matrix-tools#31 复审补漏） ----------
@@ -405,6 +479,10 @@ def check_go_floor_pairing(repo: str, d):
     """Go 地板三层口径 + go.mod/CI 成对一致。
 
     负责人裁决（#33）：「基础包需要依赖低版本的 go1.24，业务包依赖 1.24 / 1.25 / 1.26 都行。」
+    2026-11-12 修订（#307）：基础层上限随五波次现代化的既成事实抬至 1.26——
+    上限值与修订说明单源在 matrix.py 的 GO_FLOOR_BASE_MAX 裁决注释里，
+    本函数的判红文案从常量推导（不再写死 1.24），自测见
+    audit_go_floor_pairing_selftest.py。
     门禁**只放宽「地板值」，不放宽「成对」**——CI 必须用 go.mod 声明的版本构建：
     CI 用 1.26 构建、go.mod 声明 1.24，等于**最低支持版本从来没被验证过**，
     下游在 1.24 上装这个包可能到 CI 才第一次发现构建失败。
@@ -424,7 +502,8 @@ def check_go_floor_pairing(repo: str, d):
         return
     if repo in GO_FLOOR_BASE_LAYER:
         if gm > GO_FLOOR_BASE_MAX:
-            check(False, f"{repo}: 基础层 Go 地板 {gm[0]}.{gm[1]} 高于 1.24"
+            check(False, f"{repo}: 基础层 Go 地板 {gm[0]}.{gm[1]} 高于 "
+                         f"{GO_FLOOR_BASE_MAX[0]}.{GO_FLOOR_BASE_MAX[1]}"
                          f"（基础包地板抬高会传染全部下游）")
     elif gm not in GO_FLOOR_BUSINESS_OK:
         check(False, f"{repo}: 业务层 Go 地板 {gm[0]}.{gm[1]} 不在允许档位 "
@@ -436,9 +515,9 @@ def check_go_floor_pairing(repo: str, d):
 # 为什么放在最前面：本脚本后面有**四个**地方问同一仓的远端最新 tag
 # （README 安装行 / AGENTS 当前版本行 / 站点 versions.json / 嵌套模块地板），
 # gen_releases 的 Release 对账还要**每个仓的完整 tag 列表**；而
-# `matrix.remote_tags()` 不带缓存 ⇒ 24 仓 × 4 处 = 96 次 HTTPS 读
+# `matrix.remote_tags()` 不带缓存 ⇒ 每仓 × 4 处重复读（24 仓时 96 次）
 # （实测 1.4–2.1s/次，拥塞时更久）⇒ 审计本身要跑 281s，后台任务直接
-# 900s 超时（2026-10-25 实测）。这里一次性**并发**读掉 24 仓，之后全是命中。
+# 900s 超时（2026-10-25 实测）。这里一次性**并发**读掉全矩阵，之后全是命中。
 #
 # 缓存**默认关**（matrix.enable_tag_cache）——发布类脚本不能开：它们的产物
 # （BOM / versions.json）必须反映**生成那一刻**的远端事实（#79）。
@@ -448,10 +527,42 @@ def check_go_floor_pairing(repo: str, d):
 # 「读不到」永远不等于「没有 tag」。
 enable_tag_cache()
 if REMOTE_TAGS:
-    progress(f"阶段 1/7 预取远端事实（{len(MODULES)} 仓，并发）…")
-    prefetch_remote_tags(MODULES, BASE, on_fail=lambda repo, e: check(
-        False, f"{e}（该仓版本事实未核对，不能当通过）"))
-    progress("阶段 1/7 完成")
+    # 本地不存在的仓先过滤（audit_fail_loud 用例1：空 base 夹具上 prefetch 的
+    # repo_dir 会 FileNotFoundError 冒泡 ⇒ 报告只剩崩溃行，「仓检出失败」的
+    # 逐仓漂移没了）。过滤不记漂移——**报告职责在阶段 2 的逐仓检查**（同一
+    # 判据、同一措辞），这里只保证预取不炸。
+    def _repo_present(r: str) -> bool:
+        try:
+            repo_dir(r, BASE)
+            return True
+        except FileNotFoundError:
+            return False
+    _present = [r for r in MODULES if _repo_present(r)]
+    _stale_local_tags = {}
+    _reverse_floor_lines = []
+    _reverse_floor_err = None
+    if _present:
+        progress(f"阶段 1/7 预取远端事实（{len(_present)}/{len(MODULES)} 仓本地在，并发）…")
+        prefetch_remote_tags(_present, BASE, on_fail=lambda repo, e: check(
+            False, f"{e}（该仓版本事实未核对，不能当通过）"))
+        progress("阶段 1/7 完成")
+        # 本地 tag 陈旧比对（#269）：远端事实已缓存 ⇒ 本地读法很便宜（git tag -l）。
+        # 只提示不判漂移——版本判据已按远端读，本地陈旧不影响本报告的结论；
+        # 但它影响所有**别的**碰本地 tag 的流程，必须显式可见。
+        progress("阶段 1/7 本地 tag 陈旧比对…")
+        _stale_local_tags = detect_stale_local_tags(_present, BASE)
+        # 反向依赖核查（matrix-tools#267）：跨 org 消费方的地板——本 org 工具
+        # 此前只管「我依赖谁」，不管「谁依赖我」。⚠ 可见不阻塞：追平动作在
+        # 对侧 org（bump_dep_floors），❌ 会把本侧 CI 钉死在对侧行动上。
+        # 事实源复用上面预取的远端 tag 缓存 ⇒ 零额外 tag 读；消费方 go.mod 走
+        # raw.githubusercontent（HEAD，不吃本地 clone 陈旧的亏）。
+        progress("阶段 1/7 反向依赖核查（跨 org 消费方）…")
+        _reverse_floor_lines, _reverse_floor_err = cross_org_floor_warnings()
+        progress("阶段 1/7 完成")
+else:
+    _stale_local_tags = {}
+    _reverse_floor_lines = []
+    _reverse_floor_err = "反向依赖核查需要远端事实源（--local-tags 离线模式跳过）"
 
 # ---------- 模块仓 ----------
 for _i, repo in enumerate(MODULES, 1):
@@ -472,8 +583,12 @@ for _i, repo in enumerate(MODULES, 1):
     ml = module_line(repo, BASE)
     check(ml == f"module github.com/oekit/{repo}", f"{repo}: module 行 = {ml!r}")
     # 2) 残留引用
+    # ⚠️ `yi-nology` 必须带 `github.com/` 前缀（与 site 侧判据同口径）：
+    # 裸 org 名会误伤注释里的合法事实陈述（pkg errors/format.go 记录跨 org
+    # 消费方 72+4 处、logkv_test 记录两矩阵字段名——都是 audit 自己 reverse_floors
+    # 依赖的事实），而真正的旧引用（import 路径/URL）必然带 github.com/ 前缀。
     r = subprocess.run(["grep", "-rl", "--exclude-dir=.git",
-                        "-e", "yi-nology", "-e", "openekit", "-e", "github.com/oekit/ekit-", "."],
+                        "-e", "github.com/yi-nology", "-e", "openekit", "-e", "github.com/oekit/ekit-", "."],
                        cwd=d, capture_output=True, text=True)
     if r.stdout.strip():
         issues.append(f"{repo}: 残留旧引用 {r.stdout.strip().splitlines()[:3]}")
@@ -582,6 +697,35 @@ for _i, repo in enumerate(MODULES, 1):
         # ⚠️ **不可用 ⇒ 判红**（口径同 gate_unavailable：判不了 ≠ 通过）
         issues.append(gate_unavailable("嵌套安装行判据", e))
 
+# ---------- 代码模式机检（gate B1，2026-11-29） ----------
+# 为什么（2026-11-28 存量审计定性）：rules.py HARD_RULES_MD 的四条硬规则
+# （Close(ctx) error + sync.Once / 禁 `_ =` 忽略 error / 禁裸 go func / 禁裸
+# Option）此前**只有 prose、零机检** ⇒ 存量 51 个 Close 方法仅 29% 合规、
+# 58 处 `_ =`（13 仓）、32 处裸 go func、1 处裸 Option——与 dep_gate「零执行
+# 承诺」同一定性，判据本体与豁免理由单源在 code_pattern_gate.py。
+# **ratchet 口径（不是 day-one red）**：存量违例登记在
+# scripts/code_pattern_baseline.json（键 = repo+文件+规则+符号/行内容哈希，
+# **不含行号**），本门禁只对**不在基线里**的新增违例判红——make audit 是 23 仓
+# 必跑 CI、无旁路，day-one red 会把它钉死在存量上。基线**失效条目只 ⚠ 不判红**：
+# 对侧仓把存量修掉是好消息，不该打红无关的 matrix-tools PR（燃尽可见即可）。
+progress("阶段 2.5/7 代码模式机检（code_pattern_gate：Close / _ = / go func / 裸 Option）")
+try:
+    _cpg = code_pattern_gate.run(Path(BASE), list(MODULES))
+    for _u in _cpg.unreadable:
+        # ⚠️ 读不到 ⇒ 判红（#79：判不了 ≠ 通过；仓检出失败在阶段 2 已点名，这里
+        # 是同一事实从本门禁视角再记一次——本门禁没扫到 = 本门禁无结论）。
+        issues.append(gate_unavailable("代码模式机检（code_pattern_gate）", RuntimeError(_u)))
+    for _v in _cpg.new:
+        issues.append(_v.message())
+    if _cpg.total:
+        print(f"  · 代码模式机检：违例 {_cpg.total} 条（存量基线 {_cpg.baselined} / "
+              f"新增 {len(_cpg.new)}；按规则 {dict(sorted(_cpg.by_rule.items()))}）"
+              f"——基线 scripts/code_pattern_baseline.json，燃尽即删条目")
+    for _s in _cpg.stale:
+        print(f"  ⚠ 代码模式机检基线失效（违例已修/文件已改，删掉该条目）：{_s}")
+except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红，不许静默跳过（#79）
+    issues.append(gate_unavailable("代码模式机检（code_pattern_gate）", e))
+
 # ---------- 门面壳同步（data 八壳 ← 源包导出符号） ----------
 # 「源仓新增导出符号时本壳需同步」的跟版税此前靠人记（2026-10-16 曾漏
 # pkg v0.6.0 的 BatchGetter），现为 audit 硬门禁。
@@ -604,7 +748,16 @@ try:
     _site_counts = count_units(BASE if os.path.isdir(BASE) else None)
     issues += site_check_counts(site, _site_counts)
     issues += check_llms_coverage(site)
-    # 发版单元全集（根 24 + 嵌套 7 + 伞仓 1 = 32）：verify_site_copy 只管**根模块**条目集合，
+    # 子包口径（2026-11-23 补）：站点手写面的「N 合 1」必须等于事实。
+    # 期望值来自**提取层**（subpkg_claims.truth），与 DESC 子包自测同一份提取
+    # 结果 ⇒ 两张判定面不可能各算各的（站点 CI 只有 VitePress 构建 + 死链检查，
+    # 此前这类数字过期无人拦）。
+    _subpkg_problems, _subpkg_undecided = check_subpackage_counts(
+        site, subpkg_claims.truth(BASE if os.path.isdir(BASE) else None))
+    issues += _subpkg_problems
+    for _u in _subpkg_undecided:
+        print(f"  ⚠ 站点子包声明未归属（未判定，非漂移）：{_u}")
+    # 发版单元全集（canonical 口径见 release_unit_count()）：verify_site_copy 只管**根模块**条目集合，
     # 嵌套模块的独立条目与 go get 安装行是另一件事——llms.txt 是 Agent 唯一会抓的
     # 机器可读索引，嵌套模块（零依赖隔离的载体）不给安装行 = 装不上。
     if llms.exists():
@@ -616,6 +769,13 @@ try:
         issues += check_filesystem_oracle(_repos)
         issues += check_llms_units(_llms_text)
         issues += check_section_consistency(_llms_text, _nested_derived)
+        # 场景安装行段（#341 P2）：llms 必须含规范场景组合行——缺/漂即红。
+        # 渲染单源在 gen_skill.SCENARIOS（发布行 = scenario_smoke 执行行）。
+        try:
+            import gen_skill  # noqa: E402  （延迟导入，站点阶段才需要）
+            issues += [f"llms.txt: {q}" for q in gen_skill.check_llms_scenarios(_llms_text)]
+        except Exception as e:  # noqa: BLE001 — 判据读不到显式红，不许静默跳过（#79）
+            issues.append(gate_unavailable("llms 场景安装行段判据", e))
         # llms.txt 条目里的**反引号标识符**必须在本仓源码里真实存在——
         # 实测抓到 hertz 条目写了 kitex 的 WithReadyAddr（照抄得到 undefined）。
         # 判据只读源码（客观事实），不与被检对象共享任何解析逻辑。
@@ -654,8 +814,16 @@ try:
     if r.stdout.strip():
         issues.append(f"site: 残留旧引用 {r.stdout.strip().splitlines()[:3]}")
     for g in ["getting-started", "logging", "errors", "caching", "http-service",
-              "rpc-service", "observability", "migration", "ai-agent"]:
+              "rpc-service", "observability", "migration", "ai-agent", "selection"]:
         check((site / "docs" / "guide" / f"{g}.md").exists(), f"site: 缺指南 {g}")
+    # 选型指南与 skill 同源渲染（gen_skill.py）——存在则必须新鲜（漂移即红）
+    if (site / "docs" / "guide" / "selection.md").exists():
+        try:
+            import gen_skill  # noqa: E402
+            if (site / "docs" / "guide" / "selection.md").read_text(encoding="utf-8") != gen_skill.render_site():
+                issues.append("site: guide/selection.md 与 gen_skill.py 渲染不一致（跑 make gen-skill --site）")
+        except Exception as e:  # noqa: BLE001
+            issues.append(gate_unavailable("selection.md 新鲜度判据", e))
     # versions.json 新鲜度：这是站点对外发布的版本口径，陈旧比缺失更有害
     # （消费方照着站点选版本会装到旧版）。此前靠"发版后记得重跑"，
     # 2026-10-18 实测从 06:04 起累积 6/24 条陈旧（concurrency v0.14.0、
@@ -675,6 +843,63 @@ try:
         check_breaking_index(live)
 except FileNotFoundError as e:
     issues.append(f"site: {e}")
+
+# ---------- AI skill 入口（skills/ 渲染产物 + 死键 + LAYERS 覆盖） ----------
+#
+# skills/oekit 是 AI 消费矩阵的选型入口（gen_skill.py 渲染）：产物与渲染器漂移
+# ⇒ AI 拿到过期判据，比没有更糟——所以同 BOM/矩阵表一样按「新鲜度门禁」管：
+# 重渲染比对，不一致即红（跑 make gen-skill 再生）。场景表 mods 是**手写死键面**
+# （模块改名/删仓后表里留死键，AI 会指向不存在的仓），LAYERS 必须恰好覆盖
+# MODULES（新增模块漏分层在这拦）。
+progress("阶段 4/7 AI skill 门禁")
+_scenario_cov: tuple[int, int, list[str]] | None = None  # #344 进度指标（报告行用；渲染器挂了则 None）
+try:
+    import gen_skill  # noqa: E402  （渲染函数 + 手写数据；import 无副作用）
+except Exception as e:  # noqa: BLE001
+    issues.append(gate_unavailable("skills 渲染器", e))
+else:
+    try:
+        issues += [f"skills: {d}" for d in gen_skill.check_drift()]
+    except Exception as e:  # noqa: BLE001
+        issues.append(gate_unavailable("skills 渲染比对", e))
+    _bad_mods = sorted({m for _, _rows in gen_skill.SCENARIOS for r in _rows
+                        for m in r.get("mods", []) if m not in set(MODULES)})
+    check(not _bad_mods, f"skills: 场景表引用了矩阵不存在的模块（死键）：{_bad_mods}")
+    # 准入三问之问2 的存量机判（#344，2026-11-28 演进评审 P4）：MODULES 每仓必须
+    # 被 ≥1 场景 mods 引用——写不出场景的模块没人知道何时用它，不该独立成仓。
+    _cov_ok, _cov_miss = gen_skill.scenario_coverage(sorted(MODULES))
+    _scenario_cov = (len(_cov_ok), len(MODULES), sorted(_cov_miss))
+    check(not _cov_miss,
+          f"skills: 场景覆盖缺口（准入三问问2，#344）：{_cov_miss} 未被任何 SCENARIOS.mods "
+          f"引用——补场景，或按三问改走嵌套/并 pkg")
+    # 准入三问文本在场（#344）：rules.py 被清空/删节 ⇒ --new-repo 过闸打印面与
+    # skill rules.md 投影一起消失，三问退化成口头纪律。
+    import rules as _rules_mod
+    _3q = getattr(_rules_mod, "MODULE_ADMISSION_3Q_MD", "")
+    check(all(k in _3q for k in ("独立生命周期", "使用场景", "稳定 API")),
+          "skills: rules.py 准入三问文本缺失/被删节（#344 过闸与 skill 投影的单源）")
+    _layered = {m for _, _mods in gen_skill.LAYERS for m in _mods}
+    check(_layered == set(MODULES),
+          f"skills: LAYERS 与 MODULES 不一致：缺 {sorted(set(MODULES) - _layered)} "
+          f"多 {sorted(_layered - set(MODULES))}")
+    # pkg 速查死键：pkg 仓真实目录为第三只眼（仓不在旁则跳过——desc_count 同纪律）
+    try:
+        _pkg_dir = repo_dir("pkg", BASE)
+        _dead_pkgs = sorted({sub for _, _subs, _ in gen_skill.PKG_QUICK for sub in _subs
+                             if not (_pkg_dir / sub).is_dir()})
+        check(not _dead_pkgs, f"skills: pkg 速查表死键（目录不存在）：{_dead_pkgs}")
+    except FileNotFoundError:
+        pass
+    # 兄弟流程 skill（release/sweep 是手写件，无生成器兜底）——存在性与命名一致性
+    _mt_root = Path(__file__).resolve().parent.parent
+    for _s in ("oekit-release", "oekit-sweep"):
+        _p = _mt_root / "skills" / _s / "SKILL.md"
+        if not _p.exists():
+            check(False, f"skills/{_s}: 缺 SKILL.md")
+            continue
+        _fm = _p.read_text(encoding="utf-8").split("---", 2)
+        if len(_fm) < 3 or not re.search(rf"^name:\s*{_s}\s*$", _fm[1], re.M):
+            check(False, f"skills/{_s}: frontmatter name 与目录名不一致或缺 name（触发不了）")
 
 # 独立 oracle 放在站点块之外：它验的是「CHANGELOG 原文 ↔ 解析器输出」，
 # 与站点是否发布 versions.json 无关——站点文件缺失时，它照样要盯住解析器盲区。
@@ -752,10 +977,88 @@ def check_version_line():
           + "; ".join(res["unreadable"][:4]))
 
 
-progress("阶段 4/7 独立门禁（breakingIndex oracle / 死路径 / 版本线）")
+def check_breaking_adjudications():
+    """人工裁决登记表必须与 CHANGELOG 锚点一致（matrix-tools#323）。
+
+    登记表的过滤能力建立在「(repo, version, line_prefix) 精确锚定」上：
+    CHANGELOG 条目被改写/删除后，旧裁决不再对应任何条目 ⇒ 必须判红让人重新核，
+    不能继续用旧结论静默过滤。命中多条（前缀太短/重复）同样判红——宁可多提示，
+    不可误吞真破坏。
+    """
+    try:
+        from gen_versions import (load_breaking_adjudications,
+                                  unanchored_breaking_adjudications)  # noqa: 延迟导入
+        known = load_breaking_adjudications()
+        stale = unanchored_breaking_adjudications()
+    except Exception as e:  # noqa: BLE001 —— 判不了 ⇒ 判红，不静默当空表
+        check(False, gate_unavailable("breaking 疑似条目人工裁决登记表", e))
+        return
+    unknown_repo = sorted({e["repo"] for e in known if e["repo"] not in MODULES})
+    check(not unknown_repo,
+          f"breaking 裁决登记表引用了矩阵不存在的仓：{unknown_repo}"
+          f"（scripts/breaking_suspects_known.json）")
+    if stale:
+        parts = []
+        for e in stale[:6]:
+            why = ("锚点失配（CHANGELOG 条目已改/删？）" if e["matched"] == 0
+                   else f"锚点命中 {e['matched']} 条（前缀太短/重复）")
+            parts.append(f"{e['repo']} {e['version']} {why}：{e['line_prefix'][:40]}…")
+        check(False, f"breaking 裁决登记表有 {len(stale)} 条锚点失效"
+                     f"（scripts/breaking_suspects_known.json）：" + "；".join(parts))
+        return
+    nb = sum(1 for e in known if e["verdict"] == "not-breaking")
+    br = len(known) - nb
+    print(f"  · 疑似破坏性变更人工裁决登记：{len(known)} 条已裁决"
+          f"（not-breaking {nb} / breaking {br}）——"
+          f"scripts/breaking_suspects_known.json（matrix-tools#323）")
+
+
+
+progress("阶段 4/7 独立门禁（裁决登记 / breakingIndex oracle / 死路径 / 版本线 / README 计数）")
+check_breaking_adjudications()
 check_breaking_oracle()
 check_dead_paths()
 check_version_line()
+
+# ---------- 分层无环门禁（dep_gate，2026-11-27 演进评审 P1） ----------
+# 「依赖严格自底向上：上层依赖下层，全矩阵无环」此前是零执行承诺（评审定性：
+# 最大隐藏缺口）。dep_gate 把它变成可复算判据：origin/main go.mod 推 36 发版
+# 单元的内部依赖边（#246 数据源纪律），MODULES 声明序验方向 + Tarjan 检环 +
+# 展示分层对账（⚠ 不阻塞）。退出码契约由生产方定义（dep_gate.EXIT_* / classify，
+# 同 gen_matrix_go 模式）：0=成立 / 1=真违例 / 2=读不到（判不了 ≠ 通过，#79）。
+progress("阶段 4/7 分层无环门禁（dep_gate）")
+try:
+    _dg = subprocess.run([sys.executable,
+                          os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       "dep_gate.py"), "--json"],
+                         capture_output=True, text=True, timeout=600)
+    _kind, _msg = dep_gate.classify(_dg.returncode, _dg.stdout + _dg.stderr)
+    if _kind == "violation":
+        issues.append(_msg)
+    elif _kind == "unreadable":
+        issues.append(gate_unavailable("分层无环门禁（dep_gate）", RuntimeError(_msg)))
+except Exception as e:  # noqa: BLE001
+    # ⚠ 不可用 ⇒ 判红（#79：判不了 ≠ 通过，与 BOM 检查同款口径）
+    issues.append(gate_unavailable("分层无环门禁（dep_gate）", e))
+
+# ---------- BOM 主仓 README 计数门禁（matrix-tools#339，2026-11-27 演进评审 P0） ----------
+# README 的 badge/prose/架构总览表/合数是**最后一个没人守的对外计数面**——站点侧
+# 同类判据（verify_site_copy.check_counts）早已存在，BOM 主仓 README 既无生成器也
+# 无门禁 ⇒ kitex-examples 移出 MODULES、kitx→authx、pkg 23→38 三轮变更后四处漂移
+# 无人拦（#339 实测）。判据纯函数在 verify_bom_readme.py（带 selftest + 变异自证）；
+# 事实源读不到 ⇒ gate_unavailable 判红（#79：判不了 ≠ 通过）。
+try:
+    import verify_bom_readme  # noqa: E402
+    _bom_readme = (repo_dir("oekit", BASE) / "README.md").read_text(encoding="utf-8")
+    _bom_problems = verify_bom_readme.check_bom_readme(
+        _bom_readme, len(MODULES),
+        subpkg_claims.truth(BASE if os.path.isdir(BASE) else None))
+    for _p in _bom_problems:
+        issues.append(f"oekit 主仓 README: {_p}")
+except FileNotFoundError as e:
+    issues.append(gate_unavailable("BOM README 计数门禁", RuntimeError(str(e))))
+except Exception as e:  # noqa: BLE001 — 事实源读不到必须显式红，不许静默跳过
+    issues.append(gate_unavailable("BOM README 计数门禁", e))
 
 # ---------- 架构图（生成器产物一致性，light+dark） ----------
 try:
@@ -809,7 +1112,9 @@ check_go_comment_paths()
 # tidy/直连直接失败；「主模块已发新版而嵌套地板滞后」的漂移此前也靠人记。
 
 def parse_semver(v: str):
-    m = re.match(r"v(\d+)\.(\d+)\.(\d+)$", v)
+    # 伪版本（#306）：`vX.Y.Z-0.<14位时间戳>-<12位sha>` / `v0.0.0-<时间戳>-<sha>`——
+    # 基础三段之后的部分不参与地板比较（保守口径：比基础版本即可）。
+    m = re.match(r"v(\d+)\.(\d+)\.(\d+)(?:-0\.\d{14}-[0-9a-f]{12}|-\d{14}-[0-9a-f]{12})?$", v)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 
 
@@ -854,15 +1159,18 @@ check_nested_module_floors()
 #   · 嵌套模块形态 → check_nested_floors_of_other_repo（#104 方向），
 #     比「**该嵌套模块**的远端最新 tag」——两者的「最新」不是同一个东西。
 # 合并成一个正则会让「最新」的定义自相矛盾。
+# 版本段接受伪版本（#306）：指向未发布 commit 的依赖行此前对地板门禁隐身，
+# 「v0.14.3-0.20261111201459-c0f8a3febb68」这类行被当成不存在——假绿。
 _FLOOR_REQ_RE = re.compile(
-    r"^(?:\t|require )(github\.com/oekit/([a-z0-9-]+)) (v\d+\.\d+\.\d+)( // indirect)?$",
+    r"^(?:\t|require )(github\.com/oekit/([a-z0-9-]+)) "
+    r"(v\d+\.\d+\.\d+(?:-0\.\d{14}-[0-9a-f]{12}|-\d{14}-[0-9a-f]{12})?)( // indirect)?$",
     re.M)
 
 # 嵌套模块形态（oekit/oekit#104）：`github.com/oekit/<仓>/<子路径>`
 # ⚠️ 路径段允许 `-`（仓名带连字符）与 `.`（如 hertzlog），**不含** `/` 开头/结尾。
 _NESTED_FLOOR_REQ_RE = re.compile(
     r"^(?:\t|require )(github\.com/oekit/([a-z0-9-]+)/([a-z0-9._-]+(?:/[a-z0-9._-]+)*))"
-    r" (v\d+\.\d+\.\d+)( // indirect)?$",
+    r" (v\d+\.\d+\.\d+(?:-0\.\d{14}-[0-9a-f]{12}|-\d{14}-[0-9a-f]{12})?)( // indirect)?$",
     re.M)
 
 
@@ -1230,19 +1538,34 @@ class _RawGoModUnavailable(Exception):
 
 
 def _fetch_raw_gomod(org: str, repo: str) -> str | None:
-    """读 {org}/{repo}@main 的 go.mod 文本；404 → None（无 go.mod，非漂移）。"""
+    """读 {org}/{repo}@main 的 go.mod 文本；404 → None（无 go.mod，非漂移）。
+
+    瞬时网络抖动（TLS handshake / read timeout，实测 raw.githubusercontent
+    抖动期 15%~40% 单次失败率）重试 5 次、间隔 1s/2s/4s/8s 退避——判不了 ≠
+    通过，但抖动也不该把整张 audit 打红（#352 首版 3 次仍被单仓 3 连挂打红：
+    40% 失败率下单仓 3 连挂 ≈6%，25 仓连跑几乎必现；5 次后单仓全挂 ≈1%）。
+    5 次全挂才判 _RawGoModUnavailable。
+    """
+    import time
     import urllib.error
     import urllib.request
     url = f"https://raw.githubusercontent.com/{org}/{repo}/main/go.mod"
-    try:
-        with urllib.request.urlopen(url, timeout=15) as r:
-            return r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise _RawGoModUnavailable(f"HTTP {e.code}") from e
-    except (urllib.error.URLError, OSError) as e:
-        raise _RawGoModUnavailable(e) from e
+    last: BaseException | None = None
+    for attempt in range(5):
+        if attempt:
+            time.sleep(2 ** (attempt - 1))     # 1s, 2s, 4s, 8s
+        try:
+            with urllib.request.urlopen(url, timeout=15) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            last = e                           # 5xx 也重试（网关瞬时错误）
+        except (urllib.error.URLError, OSError) as e:
+            last = e
+    if isinstance(last, urllib.error.HTTPError):
+        raise _RawGoModUnavailable(f"HTTP {last.code}") from last
+    raise _RawGoModUnavailable(last) from last
 
 
 def check_bom_floor_gate():
@@ -1275,7 +1598,14 @@ def check_bom_floor_gate():
         if text is None:
             continue          # 文档/站点仓，无 go.mod
         for msg in scan_bom_floor_violations(floors, {repo: text}):
-            check(False, f"oagentkit/{msg}（oagentkit 侧跑 bump_dep_floors 追平）")
+            # ⚠ 可见不阻塞（与 reverse_floors #267 裁决同口径）：追平动作在
+            # 对侧 org（bump_dep_floors），❌ 会把本侧 CI 钉死在对侧行动上——
+            # 本函数此前对 oagentkit 消费方判红，与阶段 1 reverse_floors 的
+            # ⚠ 口径矛盾（2026-11-29 治理发版波实测：BOM 抬地板后 oagentkit
+            # 尚未追平 ⇒ 本侧 matrix-tools 全部 PR 被钉死）。矩阵内仓（上面
+            # 的 MODULES 循环）保持 ❌ 严格——本地 align_floors 即可清。
+            print(f"⚠ oagentkit/{msg}（oagentkit 侧跑 bump_dep_floors 追平；"
+                  f"可见不阻塞——对侧义务不钉本侧 CI）")
 
 
 check_bom_floor_gate()
@@ -1330,17 +1660,21 @@ check_dependabot_directories()
 # 实际一仓没查（#26：23/24 仓被静默跳过，报告照样进 issue）。audit.yml 因此
 # 必须注入 GH_TOKEN。跳过不红（本地跑才是硬门禁），但必须**汇总成一行**：
 # 23 条同形 ⚠ 会把真正的漂移条目淹没在噪音里。
-progress("阶段 5/7 GitHub Release 对账（24 仓）")
+progress(f"阶段 5/7 GitHub Release 对账（{len(MODULES)} 仓 + 伞仓 BOM）")
 try:
-    from gen_releases import missing_releases  # noqa: E402
+    from gen_releases import missing_releases, release_repos  # noqa: E402
 
-    rel_missing, rel_skipped = missing_releases(list(MODULES))
+    # 伞仓也在对账名单里（matrix-tools#273）：MODULES 不含 BOM 仓 oekit，
+    # 旧写法按 list(MODULES) 枚举 ⇒ 伞仓「有 tag 无 Release」audit 全绿
+    # （v0.2.10/v0.2.11 存量足迹）。gen_releases 的 release_repos() 是
+    # MODULES + BOM_REPO 的同一份枚举口径，对账必须同源。
+    rel_missing, rel_skipped = missing_releases(release_repos())
     for repo, tags in rel_missing.items():
         check(False, f"{repo}: {len(tags)} 个 tag 缺 GitHub Release（跑 gen_releases.py --apply）：{tags[:3]}…")
     if rel_skipped:
         fused = sum(1 for s in rel_skipped if "限速熔断" in s)
         extra = f"，其中 {fused} 仓因限速熔断**未发起请求**" if fused else ""
-        print(f"  ⚠ release 对账：{len(rel_skipped)}/{len(MODULES)} 仓未取到 Release 列表"
+        print(f"  ⚠ release 对账：{len(rel_skipped)}/{len(release_repos())} 仓未取到 Release 列表"
               f"——这部分本门禁无结论（CI 需注入 GH_TOKEN，见 audit.yml）{extra}")
         for s in rel_skipped[:5]:
             print(f"      · {s}")
@@ -1423,8 +1757,24 @@ progress("阶段 7/7 出报告")
 # 所以结论行前补一行可核对的读数：读到几个 / 有几个降级或跳过。
 _read_ok = sum(1 for v in REMOTE_READ_LOG.values() if v == "ok")
 _read_fail = sum(1 for v in REMOTE_READ_LOG.values() if v == "failed")
-print(f"远端 tag 读取：{_read_ok}/{len(MODULES)} 仓成功"
-      f"（{_read_fail} 读失败）")
+if REMOTE_TAGS:
+    print(f"版本事实源：远端 tag（默认，matrix-tools#269）；远端读取：{_read_ok}/{len(MODULES)} 仓成功"
+          f"（{_read_fail} 读失败）")
+else:
+    # --local-tags：事实源是本地的，必须显式标注——这一行出现本身就是信号，
+    # 防止「本地跑出一堆红、CI 全绿」时操作者把两边当成同一份事实。
+    print(f"版本事实源：**本地 tag 列表**（--local-tags 显式指定）——"
+          f"本地 tag 只在 git fetch origin --tags 时更新，陈旧 tag 会造成假红"
+          f"（matrix-tools#269）；离线场景才这么跑")
+if _stale_local_tags:
+    # matrix-tools#269：本地 tag ≠ 远端的仓。版本判据已按远端读，本报告结论
+    # 不受影响（这正是默认改读远端的意义）；但 floor_claim / 发版脚本 / 人工
+    # 核对碰的是本地 tag ⇒ 必须提示先同步，别让陈旧列表流到别的流程。
+    _stale_desc = ", ".join(f"{k}（本地={lv} / 远端={rv}）"
+                            for k, (lv, rv) in sorted(_stale_local_tags.items()))
+    print(f"本地 tag 陈旧（≠远端）：{len(_stale_local_tags)} 仓：{_stale_desc}"
+          f"——先 git fetch origin --tags --prune 同步"
+          f"（注意 fetch origin main 不更新 tag，matrix-tools#269）")
 if _stale_local_main:
     # matrix-tools#246：本地 main 落后的仓。地板判据已改读 origin/main 不受影响
     # （这里只提示），但**其余读本地工作树的判据**（module 行/README/AGENTS…）
@@ -1432,6 +1782,31 @@ if _stale_local_main:
     print(f"本地 main 落后 origin/main：{len(_stale_local_main)} 仓"
           f"（{sorted(_stale_local_main)}）——地板判据已改读远端不受影响；"
           f"其余读本地工作树的判据可能过时，建议先 git pull --ff-only（matrix-tools#246）")
+# 反向依赖核查（matrix-tools#267）：⚠ 行可见不阻塞（追平责任在对侧 org），
+# 但必须显式可见——「我的新版本还没被谁跟上」从对侧的自觉变成本侧的事实。
+if _reverse_floor_err:
+    print(f"⚠ {_reverse_floor_err}")
+for _rf in _reverse_floor_lines:
+    print(f"⚠ {_rf}")
+# 进度指标换轨（#344，2026-11-27 演进评审 P4）：战报的尺子 = 场景覆盖 + 承诺
+# 门禁（以自测数代理——每道 selftest 守一个判据），不是模块数。模块数仍是事实面
+# （README badge / 矩阵表照旧），但从此不自证「进步」。
+if _scenario_cov is not None:
+    _cov_s = f"场景覆盖 {_scenario_cov[0]}/{_scenario_cov[1]}"
+    if _scenario_cov[2]:
+        _cov_s += f"（缺口 {', '.join(_scenario_cov[2])}）"
+else:
+    _cov_s = "场景覆盖未核对（skills 渲染器不可用）"
+_lc_have = 0
+for _r in MODULES:
+    try:
+        if (repo_dir(_r, BASE) / "api-lifecycle.yaml").exists():
+            _lc_have += 1
+    except FileNotFoundError:
+        pass
+_gates = len(list(Path(__file__).resolve().parent.glob("*selftest.py")))
+print(f"进度指标（#344 换轨）：{_cov_s} · api-lifecycle 清单 {_lc_have}/{len(MODULES)}"
+      f" · 自测门禁 {_gates} 道（模块数只作事实面，不作进度）")
 if issues:
     print(f"发现 {len(issues)} 项漂移：")
     for i in issues:

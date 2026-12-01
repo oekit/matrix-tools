@@ -21,6 +21,9 @@
   c. go build（GOWORK=off，外部用户视角）
   d. CHANGELOG 含本 tag（版本号必须来自即将发布的内容）
   e. gofmt + golangci-lint（本地可用时；与 org CI 同面——发完才发现红的事不再有）
+  h. apidiff 相邻 tag API 面对比（matrix-tools#270，本地有 apidiff 时）：
+     导出面有不兼容变更而版本节无 BREAKING 标注 ⇒ 红；
+     --skip-apidiff "理由" 显式逃生（理由留痕）
   f. **依赖可解析**：被 tag 模块的每条 github.com/oekit/* require 必须**已发布**
      或**本 train 一起发版**——嵌套模块的 `replace ... => ../` 只对本仓自身构建
      有效（Go 忽略依赖里的 replace）⇒ 父仓版本没发布就发嵌套模块，下游消费方
@@ -29,6 +32,9 @@
      该依赖**当前最新的已发布版本**——否则打出去的 tag 把**旧地板**焊进已发布
      产物（消费方 `go get <mod>@<tag>` 拿到的是那个 tag 的 go.mod，抬工作树也
      改不了它；而已发布的 tag 不可重推 ⇒ 只能发新号补 ⇒ 欠一版）（matrix-tools#212）
+  i. **--issue 的修复是 tag 祖先**（matrix-tools#318）：CHANGELOG 版本节绑定的
+     issue，其修复 PR 必须已合入且是待打 tag 的祖先——prewrite→tag→等合入
+     的声称劈叉（timertask#217：tag 后 16 分钟修复才合）在上游拦住
   0. train 前自动 fetch + ff 拉齐 main（tag 永远打在远端 main 最新基线上，
      不再依赖"记得先 pull"——并行会话推过 main 也不落空）
 """
@@ -86,6 +92,12 @@ def tag_exists_remote(repo: str, tag: str) -> bool:
     return remote_tag_exists(repo, tag)
 
 
+# CI 共享 workflow（oekit/.github go-ci.yml）的 golangci-lint-version default——
+# 本机 lint 版本与此不一致时 check_repo fail-loud（oagentkit/matrix-tools#212：
+# v2.15 与 v2.14 对 errcheck channel receive 判定相反，假红卡发版）。
+CI_GOLANGCI_VERSION = "2.14.0"
+
+
 def go_env(root=None):
     """go / golangci-lint 子进程环境（matrix-tools#249 / #245）。
 
@@ -135,8 +147,27 @@ def check_repo(root, failures: list[str]) -> None:
     if not shutil.which("golangci-lint"):
         print("[check] golangci-lint 本地不可用，跳过（CI 兜底）")
         return
+    # lint 版本 preflight（oagentkit/matrix-tools#212）：CI（oekit/.github go-ci.yml）
+    # 固定 golangci-lint-version default——本机版本不一致时，同一份代码两版结论
+    # 可能相反（v2.15 起 errcheck 检查 error 型 channel 接收、与 staticcheck S1005
+    # 对 `_ =` 形态互斥，v2.14 不报 ⇒ 假红卡发版）。fail-loud 提示，不用错版本判。
+    import subprocess as _sp
+    # ⚠️ 不用 --format short：v2.x CLI 无该 flag（实测 2.15.0 报 unknown flag、
+    # returncode=1 ⇒ _local="" ⇒ preflight 静默失效——本 commit 修复的正是它）。
+    # 裸 version 输出正则提版（"golangci-lint has version 2.15.0 built with…"）。
+    _lv = _sp.run(["golangci-lint", "version"], capture_output=True, text=True)
+    _m = re.search(r"v?\d+\.\d+\.\d+", (_lv.stdout or "") + (_lv.stderr or ""))
+    _local = _m.group(0) if (_lv.returncode == 0 and _m) else ""
+    _ci = CI_GOLANGCI_VERSION  # 与 go-ci.yml default 同源的常量
+    if _local and _ci and not _local.lstrip("vV").startswith(_ci.lstrip("vV")):
+        failures.append(
+            f"golangci-lint 版本与 CI 不一致：本机 {_local} ≠ CI {_ci}（go-ci.yml "
+            f"golangci-lint-version default）——两版判据有差（如 v2.15 errcheck 对 "
+            f"channel receive 的新检查），用错版本会假红/假绿；请装 {_ci} 后重跑"
+            f"（brew/官方 install 脚本指定版本）")
+        return
     env = go_env(root)
-    print(f"[check] lint 工具链：{toolchain_note(env)}")
+    print(f"[check] lint 工具链：{toolchain_note(env)}（golangci-lint {_local or '版本未知'}）")
     r = subprocess.run(["golangci-lint", "run", "--timeout", "5m"],
                        cwd=root, capture_output=True, text=True, env=env)
     if r.returncode != 0:
@@ -906,9 +937,259 @@ def ensure_changelog(repo: str, root, specs, bullets: list[str], apply: bool,
     preflight_gate(root, apply=True)
 
 
+# BREAKING 标注判据（#292）：改用 gen_versions.has_breaking_annotation 单一
+# 判据源（确定性标注形态：破坏性段标题 / 顶格粗体标记 / 条目加粗标记）。
+# 此前的裸关键词 search 两向都错：「无破坏性变更」等无关字样豁免未标注的
+# BREAKING（假绿），全小写 **breaking** 不命中（假红）。
+BREAKING_MARKER_RE = re.compile(r"BREAKING|Breaking|破坏性|不兼容")  # 兼容旧引用；判定走 has_breaking_annotation
+
+
+def incompatible_lines(diff_output: str) -> list[str]:
+    """apidiff 输出 → 不兼容变更行（matrix-tools#270）。
+
+    cmd/apidiff 的输出按两个小节组织：
+      Incompatible changes:
+      	<Name>: <message>
+      Compatible changes:
+      	<Name>: <message>
+    取 Incompatible 小节下的行；另留词面兜底（个别输出形态行内带
+    "incompatible change" 字样时也抓，宁可多看一眼不漏报）。
+    空输出 = API 面零差异。
+    """
+    out: list[str] = []
+    in_incompat = False
+    for ln in diff_output.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        low = s.lower()
+        if low.startswith("incompatible changes"):
+            in_incompat = True
+            continue
+        if low.startswith("compatible changes"):
+            in_incompat = False
+            continue
+        if in_incompat or "incompatible change" in low:
+            out.append(s)
+    return out
+
+
+def apidiff_gate_problems(diff_output: str, section: str) -> list[str]:
+    """检查面 H 的判定核：有不兼容变更且版本节无 BREAKING 标注 ⇒ 问题列表。
+
+    section 空（版本节读不到）时**视为无标注**——「判不了」不等于「写了」。
+    这就是 #270 的双实弹形态：PanicHandler 改签名、NewClient 改返回值，
+    release notes 只写了别的，无 BREAKING 标注 ⇒ 下游 11 仓编译断裂。
+    """
+    bad = incompatible_lines(diff_output)
+    if not bad:
+        return []
+    from gen_versions import has_breaking_annotation
+    if has_breaking_annotation(section):
+        return []          # 确定性标注形态命中 ⇒ 是「有意识的破坏性变更」，放行
+    head = f"apidiff 发现 {len(bad)} 项不兼容变更且本版本节无 BREAKING 标注"
+    return [head] + [f"    {ln}" for ln in bad[:8]]
+
+
+def apidiff_skip_note(why: str) -> None:
+    print(f"  ⚠ apidiff 门禁跳过：{why}（matrix-tools#270：判不了 ≠ 通过，"
+          f"安装：go install golang.org/x/exp/cmd/apidiff@latest）")
+
+
+def check_apidiff_gate(repo: str, specs, failures: list[str], skip_reason: str | None) -> None:
+    """检查面 H 主体：main 模块跑 apidiff（base=远端最新 tag，head=工作树）。
+
+    - apidiff 二进制不在 ⇒ ⚠ 跳过（显式可见）；--skip-apidiff 带理由时同样显式。
+    - 嵌套模块不跑（嵌套依赖父仓 unpublished tag 的解析容易假红；主模块覆盖
+      绝大多数破坏面，嵌套破坏靠下游 CI 兜底——v1 口径，PR 里写明）。
+    - apidiff 本身运行失败（依赖解析/网络）⇒ ⚠ 跳过，不红（环境事实）；
+      跑成了且有 incompatible ⇒ 必须有 BREAKING 标注，否则红。
+    """
+    if skip_reason:
+        print(f"  ⚠ apidiff 门禁显式跳过：{skip_reason}（matrix-tools#270 逃生口，理由已留痕）")
+        return
+    main_spec = next(((n, d, t) for n, d, t in specs if n == "main"), None)
+    if main_spec is None:
+        return                     # 只发嵌套：不跑（见上）
+    _name, mod_dir, tag = main_spec
+    gomod = mod_dir / "go.mod"
+    if not gomod.exists():
+        return
+    module_path = ""
+    for line in gomod.read_text(encoding="utf-8").splitlines():
+        if line.startswith("module "):
+            module_path = line.split()[1].strip()
+            break
+    if not module_path:
+        return
+    apidiff_bin = shutil.which("apidiff")
+    if not apidiff_bin:
+        apidiff_skip_note("apidiff 不在 PATH")
+        return
+    from matrix import RemoteReadError
+    try:
+        base = latest_published_for(repo, "", tags=None)
+    except RemoteReadError as e:
+        apidiff_skip_note(f"基线 tag 读不到（{e}）")
+        return
+    if not base or base == tag:
+        return                     # 无基线（首个 tag）或基线=本次，无从比
+    print(f"  [apidiff] {module_path}@{base} → 工作树（检查面 H）")
+    try:
+        r = subprocess.run([apidiff_bin, "-m", f"{module_path}@{base}", "."],
+                           cwd=str(mod_dir), capture_output=True, text=True,
+                           timeout=300)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        apidiff_skip_note(f"apidiff 运行失败（{e}）")
+        return
+    if r.returncode != 0 and not r.stdout.strip():
+        apidiff_skip_note(f"apidiff 退出码 {r.returncode}（{r.stderr.strip()[:120]}）")
+        return
+    from gen_releases import changelog_section
+    sec = changelog_section(str(mod_dir), tag, None) or ""  # 三参显式 None（#291：无缺省值，两参必 TypeError）
+    problems = apidiff_gate_problems(r.stdout, sec)
+    if problems:
+        failures.append(
+            f"{tag}: {problems[0]}——{'；'.join(p.strip() for p in problems[1:6])}\n"
+            f"  ⇒ 在 --changelog 对应条目补 **BREAKING** 标注与迁移说明，"
+            f"或确属误报时 --skip-apidiff \"理由\" 显式跳过（matrix-tools#270）")
+
+
+# ---------- 检查面 I（matrix-tools#318）：--issue 的修复必须是待打 tag 的祖先 ----------
+
+def issue_fix_prs(repo: str, num: str) -> list[int]:
+    """引用了 `<repo>#<num>` 的 PR 编号清单（REST timeline，**不走 search**）。
+
+    为什么不用 `gh search prs`：search 索引有分片延迟——「修复 PR 刚合入」
+    正是本判据的主场景，search 搜不到 ⇒ 判不了 ⇒ 假绿。timeline
+    （cross-referenced 事件）是实时的。
+
+    timeline 事件里 `source.issue` 带 `pull_request` 键 = 提到本 issue 的 PR。
+    issue 编号不存在（404）⇒ 空清单（调用方按「定位不到」口径处理）；
+    其余读失败由 ghsafe 抛错冒泡（fail closed——读不到 ≠ 没有）。
+
+    v1 口径：一页 timeline（100 条）足够覆盖单 issue 的引用面；
+    引用数超过一页的巨型 issue 取前 100（缺失方向是「少判红多放行」，
+    且这种 issue 的修复定位本来就该人工复核）。
+    """
+    import ghsafe
+    try:
+        events = ghsafe.gh_json(["api", f"repos/{ORG}/{repo}/issues/{num}/timeline",
+                                 "-F", "per_page=100"])
+    except ghsafe.GhCommandError as e:
+        if e.is_not_found:
+            return []
+        raise
+    seen: list[int] = []
+    for ev in events if isinstance(events, list) else []:
+        if ev.get("event") != "cross-referenced":
+            continue
+        src = (ev.get("source") or {}).get("issue") or {}
+        if not src.get("pull_request"):
+            continue                     # 提到本 issue 的普通 issue：不是修复载体
+        n = src.get("number")
+        if isinstance(n, int) and n not in seen:
+            seen.append(n)
+    return seen
+
+
+def pr_merge_state(repo: str, num: int) -> dict:
+    """单个引用 PR 的状态面（state + mergeCommit）。读不到 ⇒ 抛错（fail closed）。"""
+    import ghsafe
+    return ghsafe.gh_json(["pr", "view", str(num), "--repo", f"{ORG}/{repo}",
+                           "--json", "state,mergeCommit"])
+
+
+def check_issue_fix_ancestor(repo: str, repo_root, issues: list[str], failures: list[str]) -> None:
+    """★ **检查面 I**（matrix-tools#318）：CHANGELOG 绑定的 issue，其修复必须已是
+    待打 tag（= HEAD）的祖先——防 prewrite→tag→等合入 的**声称劈叉**。
+
+    timertask#217 实锤：04:56 prewrite CHANGELOG（声称含 #197）→ 同分钟 tag
+    v0.5.3 → 05:12 修复 PR #209 才合入 main ⇒ 消费者按 CHANGELOG 定位
+    `go get @v0.5.3` 拿不到声称的修复；issue 回执「已在 v0.5.3 修复并发布」
+    同样不实（回执按版本节定位 ⇒ 定位链整体失效）。
+
+    判据（对每个 --issue `<r>#<N>`）：
+    - 引用它的 PR 仍 **OPEN** ⇒ 红——修复还没落地就 tag，声称必然劈叉
+      （修法：先合 PR 再重跑 train；prewrite 的版本节可以留着等）。
+    - **同仓**已合 PR 的 mergeCommit 不满足
+      `git merge-base --is-ancestor <sha> HEAD` ⇒ 红——PR 合了但不在
+      待打 tag 里（比如 tag 基线是 PR 合入前拉的；preflight 已 ff 拉齐，
+      走到这里还非祖先 ⇒ git 历史真的没有它）。
+    - 定位不到任何引用 PR ⇒ ⚠ 放行——纯手改/直推场景定位不到载体，
+      不误杀（判不了 ≠ 红；#318 建议的最小实现只约束「有 PR 的修复」）。
+    - **跨仓**引用（r ≠ repo）：修复在别仓，本仓版本节只是「关联问题单」——
+      无祖先关系可判；别仓有 OPEN PR ⇒ ⚠ 提示（声称了关联但对方没落地）。
+    """
+    if not issues:
+        return
+    print(f"[check] --issue 修复祖先（检查面 I，{len(issues)} 张单）")
+    import ghsafe
+    head = sh(["git", "rev-parse", "HEAD"], repo_root).stdout.strip()
+    for ref in issues:
+        m = re.fullmatch(r"([a-z0-9.-]+)#(\d+)", ref)
+        if not m:
+            failures.append(f"{ref}: --issue 形态不认识（应 <repo>#<N>）")
+            continue
+        r, n = m.group(1), m.group(2)
+        try:
+            prs = issue_fix_prs(r, n)
+        except (ghsafe.GhCommandError, ghsafe.GhReadError) as e:
+            failures.append(f"{ref}: timeline 读不到（{e}）——判不了 ≠ 放行（fail closed）")
+            continue
+        if not prs:
+            print(f"  ⚠ {ref}: 定位不到引用它的 PR（纯手改/直推？）——跳过祖先校验")
+            continue
+        merged_ok = False
+        for pr in prs:
+            try:
+                st = pr_merge_state(r, pr)
+            except (ghsafe.GhCommandError, ghsafe.GhReadError) as e:
+                failures.append(f"{ref}: 引用 PR #{pr} 状态读不到（{e}）——fail closed")
+                continue
+            if st.get("state") == "OPEN":
+                if r == repo:
+                    failures.append(
+                        f"{ref}: 修复 PR #{pr} 仍 OPEN——先合入再 tag，"
+                        f"否则 CHANGELOG 声称与 tag 内容劈叉（timertask#217 形态）")
+                else:
+                    print(f"  ⚠ {ref}: 别仓 {r} 的关联 PR #{pr} 仍 OPEN（本仓不判祖先，仅提示）")
+                continue
+            if st.get("state") != "MERGED":
+                continue               # CLOSED 未合：不是修复载体
+            sha = (st.get("mergeCommit") or {}).get("oid")
+            if not sha:
+                failures.append(f"{ref}: PR #{pr} 已合但 mergeCommit 读不到——fail closed")
+                continue
+            if r != repo:
+                merged_ok = True       # 跨仓：无法判祖先，合了即认
+                continue
+            anc = sh(["git", "merge-base", "--is-ancestor", sha, head],
+                     repo_root, check=False)
+            if anc.returncode == 0:
+                merged_ok = True
+            else:
+                failures.append(
+                    f"{ref}: 修复 PR #{pr}（{sha[:8]}）已合但**不是待打 tag 的祖先**——"
+                    f"CHANGELOG 声称含本修复而 tag 里没有（声称劈叉）。"
+                    f"修法：确认 main 已含该 PR 后重跑 train")
+        if prs and not merged_ok and not any(f.startswith(f"{ref}:") for f in failures):
+            # 有引用 PR、没有一个判成「已落地」、也没有已记录的红——
+            # 剩下的形态是全部 CLOSED 未合：提示但放行（修复可能走了直推改道）。
+            print(f"  ⚠ {ref}: 引用 PR 均未合入（改道直推？）——跳过祖先校验，请人工确认")
+
+
 def main():
     argv = sys.argv[1:]
     apply = "--apply" in argv
+    skip_apidiff_reason = ""
+    if "--skip-apidiff" in argv:
+        i = argv.index("--skip-apidiff")
+        if i + 1 >= len(argv):
+            print("--skip-apidiff 需要跟理由（写进发版记录）：--skip-apidiff \"为什么可跳\"")
+            sys.exit(2)
+        skip_apidiff_reason = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     bullets: list[str] = []
     issue_refs: list[tuple[str | None, str]] = []   # 关联问题单（#153）
     args: list[str] = []       # 位置参数（--changelog 的值不属于此处）
@@ -1020,6 +1301,17 @@ def main():
         #   紧贴打 tag 判（不只在建版本节时判）⇒ 「最新已发布版本」这个移动靶
         #   在判定与打 tag 之间不会被人抢先发新版。
         check_requires_latest(repo, name, d, planned_order, failures, cur_idx)
+
+    # ★ **检查面 H**（matrix-tools#270）：apidiff 相邻 tag API 面对比——
+    #   「签名变了但 CHANGELOG 没写 BREAKING」的隐式破坏（concurrency
+    #   PanicHandler、httpx NewClient 双实弹）拦截在上游。工具可用时真跑；
+    #   不可用/运行失败 ⇒ ⚠ 跳过（环境事实，不把发版链钉死在工具安装上），
+    #   但跳过必须显式可见（判不了 ≠ 通过）。
+    check_apidiff_gate(repo, specs, failures,
+                       skip_reason=(skip_apidiff_reason if skip_apidiff_reason else None))
+    # ★ **检查面 I**（matrix-tools#318）：--issue 绑定的修复必须已是待打 tag 的
+    #   祖先——prewrite→tag→等合入 的声称劈叉（timertask#217）在上游拦住。
+    check_issue_fix_ancestor(repo, root, issues, failures)
     if failures:
         print(f"\n❌ {len(failures)} 项检查失败，未打任何 tag：")
         for f in failures:
@@ -1066,6 +1358,11 @@ def report_train_result(created: list, rel_failed: int) -> None:
               f"（跑 gen_releases.py --apply 补齐）——本次 train **不算完成**")
         sys.exit(1)
     print(f"\n✓ train 完成：{len(created)} 个 tag 已推送")
+    # 「我发新版 ⇒ 核查下游」（matrix-tools#267 的第④条）：跨 org 消费方的
+    # 地板追平不在本侧工具的射程里（align_floors 只扫本 org），发完版把
+    # 反向依赖核查显式递到操作者手上——一行输出，不阻塞、不联网。
+    print(f"ⓘ 反向依赖核查：python3 scripts/reverse_floors.py"
+          f"（确认跨 org 消费方是否跟上了新地板；audit 周巡检也会报）")
 
 
 def create_releases(repo: str, root, created: list) -> int:

@@ -19,6 +19,11 @@ python3 scripts/gen_matrix_go.py         # oekit 仓 BOM 模块生成（go.mod �
 # ⚠️ 两个会**整文件覆写**各仓文件的工具——默认只报告，别顺手跑
 python3 scripts/gen_agents.py            # 只认 --new-repo <name>（新仓冷启动）；全量生成已禁用
 python3 scripts/gen_changelog.py          # 默认只报告；--apply 才写（会覆盖 release_train 的详实条目）
+
+# issue 存量扫描（只读，绝不关单）：org 全仓 open issue 盘点 + 分级战报
+python3 scripts/issue_sweep.py --org oekit --out .issue-sweep
+# 分级：merged-pr（修复已合入未关，立即可清）→ re-report（重报单）→ pr-open（等合入）
+#       → stale（陈年）→ work（真实待修）；清零动作走 scripts/close_issue.py
 ```
 
 `MATRIX_BASE` 环境变量指定矩阵检出根目录（默认 `~/my_project/ekit-split`；
@@ -89,6 +94,8 @@ audit 门禁在 **PR 模式**下比对的是「**当前生成器的输出** vs *
 | `scripts/prkit.py` | PR 落地共用件（`doc_wave`/`release_post`/`align_floors` 内部复用）：sync main → 分支 → 提交 → 开 PR → update-branch/auto 合并 |
 | `scripts/audit.py` | **全量审计**（module 行/残留引用/门面/AGENTS/CHANGELOG/安装行版本/矩阵表新鲜度/站点/嵌套地板/dependabot 目录）——发现漂移 exit 1 |
 | `scripts/dep_matrix.py` | **依赖版本矩阵**：`dep_matrix.py pkg` 看谁在用哪个版本（★=最新）；全矩阵视图——按需发版模型的决策面 |
+| `scripts/api_lifecycle_gate.py` | **API 生命周期门禁**：`--repo <pkg 仓>` 判「清单 ↔ 包注释标记 ↔ 生产包集合」三处一致（新增包未登记 / level 与标记不一致 / 标记缺失或重复 ⇒ exit 1）。判据住治理仓而非 pkg 仓——pkg 是零第三方依赖仓，解析 YAML 需要 pyyaml 会破其红线（与 oekit/oekit 的 BOM 门禁同范式） |
+| `scripts/api_lifecycle_gate_selftest.py` | 上述门禁的自测：注入 15 种漂移形态（漏登记/幽灵登记/级别不一致/标记缺失或重复/reason 空/since 非法/字段名拼错…），断言每种都判得住、干净态判绿——判据自己坏了会全绿通过 |
 | `scripts/ledger_write.py` | **巡检台账写入器**（`.oekit-cron-state.json`）：`--new-run` 开新一轮 / `--issue repo#N [--pr N] [--tag vX.Y.Z] [--closed]` 记一条 / `--run-end` 收口。**事实一律从 GitHub 回读**（issue 状态、PR 是否已合并、tag 是否在远端）⇒ **与要记的内容不符就拒绝写入**（宁可缺一条，也不要假的）；`--run-end` 会把本轮每条事实**再回读一遍**⇒ 记录期间现实变了就报出漂移 |
 
 ### 发版链（顺序不可反）
@@ -188,6 +195,7 @@ audit 门禁在 **PR 模式**下比对的是「**当前生成器的输出** vs *
 | `scripts/gen_versions.py` | 生成 `versions.json`（最新 tag / 嵌套模块 / 依赖地板 / breaking 索引）供文档站与 llms.txt |
 | `scripts/gen_tables.py` | 重新生成各仓 README「矩阵总览」表 |
 | `scripts/gen_diagram.py` | 生成架构图（站点用） |
+| `scripts/gen_skill.py` | 渲染 **AI 入口 skill**（`skills/oekit/`：场景选型表 + 红线 + pkg 速查 + 模块索引）与站点《选型速查》指南（`--site`）——同一份数据两种产物；`--check` 比对漂移（audit 同款新鲜度门禁）。硬规则单源在 `scripts/rules.py`（2026-11-12 自 gen_agents BODY 提取，字节级验证） |
 | `scripts/gen_deps_doc.py` | 生成依赖文档 |
 | `scripts/refresh_versions.py` | 刷新 README 安装行版本号到最新 tag |
 | `scripts/refresh_agents_desc.py` | 各仓 AGENTS.md 首行 DESC 行同步到 `matrix.py` 的 DESC 真相源（audit 判红时按提示跑它） |
@@ -205,7 +213,7 @@ audit 门禁在 **PR 模式**下比对的是「**当前生成器的输出** vs *
 ### 自测（CI 跑，证明判据抓得住自己要防的东西）
 
 `align_floors_selftest.py` / `close_issue_selftest.py` / `dependabot_dirs_selftest.py` /
-`desc_count_selftest.py` / `gen_matrix_go_selftest.py` / `ghsafe_selftest.py` /
+`desc_count_selftest.py` / `gen_matrix_go_selftest.py` / `gen_skill_selftest.py` / `ghsafe_selftest.py` /
 `ledger_write_selftest.py` / `maintenance_check_selftest.py` / `release_train_selftest.py` /
 `release_train_requires_selftest.py` /
 `remote_reads_selftest.py` / `tag_cache_selftest.py` /
@@ -250,5 +258,5 @@ BOM（github.com/oekit/oekit）是验证过的推荐组合锚点，release_post 
 `go get oekit@latest` 一次拉齐。
 
 写入型生成器（gen_tables/refresh_versions/gen_changelog/gen_versions/gen_diagram/
-gen_matrix_go/regen_readme）一律带干净树守卫：工作树脏直接拒绝执行——生成器产物
+gen_matrix_go/gen_skill/regen_readme）一律带干净树守卫：工作树脏直接拒绝执行——生成器产物
 必须落在已提交基线上（checkout -f 冲产物事故的硬约束）。

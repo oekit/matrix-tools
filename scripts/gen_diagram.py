@@ -16,11 +16,16 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
-from matrix import MODULES, SITE_REPO, ensure_clean_all, git_env, repo_dir  # noqa: E402
+from matrix import DESC, MODULES, SITE_REPO, ensure_clean_all, git_env, repo_dir  # noqa: E402
+
+# pkg 芯片标签里的「N 合 1」从 DESC 真相源派生——数字曾被写死成 23，
+# pkg 子包 23→31→33 两次扩张它都不动（与 gen_skill 同款漂移，#117 口径）
+PKG_CLAIM_N = int(re.search(r"微工具集\s*(\d+)\s*合\s*1", DESC["pkg"]).group(1))
 
 BASE = Path(os.environ.get("MATRIX_BASE", os.path.join(os.path.dirname(__file__), "..", ".."))).resolve()
 HOMEPAGE_REPO = "oekit"
@@ -33,7 +38,6 @@ SHORT = {
     "middleware": "标准栈 · contrib 桥接",
     "k8s": "客户端构建 · Lease 选主",
     "workflow": "串行/并行/异步编排 · Hook",
-    "kitex-examples": "echo 示例 · 治理配置",
     "httpx": "LB · 熔断/重试 · OTel 透传",
     "nns-endpoint": "per-service 熔断 · 换实例重试",
     "network": "WS/NATS/MQ · 连接工具",
@@ -47,13 +51,13 @@ SHORT = {
     "logx": "统一门面 · 多后端 · Sink",
     "tracing": "OpenTelemetry · trace_id",
     "metrics": "Prometheus · 弹性指标族",
-    "pkg": "微工具集 23 合 1",
-    "kitx": "UUID/雪花 · 校验门面",
+    "pkg": f"微工具集 {PKG_CLAIM_N} 合 1",  # N 从 DESC 派生（曾写死 23，与 31→33 一起过期）
+    "authx": "UUID/雪花 · 校验门面",
     "concurrency": "GoSafe · singleflight · retry",
     "core": "config · transport/chain · lifecycle",
 }
 
-PKG_SUBS = [  # pkg 芯片内的三行微库清单（23 合 1；与 DESC/pkg 仓保持一致；uidgen/validator 已拆至 kitx）
+PKG_SUBS = [  # pkg 芯片内的微库清单**节选**（完整 33 包清单以 DESC/README 为准；uidgen/validator 已拆至 kitx）
     "errors · stringx · slicex · enumx · convert · encoding · jsonrepair · httpjson",
     "mathx · pathx · pagination · ptrx · timex · bloomx · cache · container",
     "contextx · bufiox · strmap · singleflighttest · urlguard · cli · pack",
@@ -63,8 +67,8 @@ PKG_SUBS = [  # pkg 芯片内的三行微库清单（23 合 1；与 DESC/pkg 仓
 THEMES = {
     "light": {
         "bg": "#FFFFFF", "frame": "#E9ECEF", "title": "#1B1F3B", "sub": "#66708A",
-        "badge": "#98A2B3", "svc_fill": "#FFFFFF", "svc_border": "#868E96", "svc_text": "#495057",
-        "desc": "#6B7280", "pkgsub": "#868E96", "chip_fill": "#FFFFFF", "emph_fill": "#DBE4FF", "emph_border": "#4C6EF5", "emph_name": "#2B3FA8",
+        "badge": "#66708A", "svc_fill": "#FFFFFF", "svc_border": "#868E96", "svc_text": "#495057",
+        "desc": "#6B7280", "pkgsub": "#66708A", "chip_fill": "#FFFFFF", "emph_fill": "#DBE4FF", "emph_border": "#4C6EF5", "emph_name": "#2B3FA8",
         "arrows": {"gray": "#868E96", "blue": "#4C6EF5", "teal": "#0CA678", "amber": "#E67700"},
         "schemes": {
             "indigo": {"band": "#F5F8FF", "border": "#BAC8FF", "head": "#3B5BDB", "name": "#364FC7", "note": "#EDF2FF", "notec": "#3B5BDB"},
@@ -90,24 +94,29 @@ THEMES = {
 }
 
 LAYERS = [  # 自顶向下；rows 显式分行（每行芯片从左到右），注释框固定驻留 note_row 行右侧
+    # 2026-11-28 #337 裁决（与 gen_skill.LAYERS 同步重排）：数据访问与通信·服务治理
+    # 整带对调（etcdx 实现 registry SPI ⇒ 数据访问构建在治理契约之上）+ logx 下沉
+    # 基础库带（零 oekit 依赖的纯地基，18 仓 require 它）。整带对调保住 rows 结构
+    # 与 ARROWS 同行相邻校验；对调后 dep_gate 展示带对账 ⚠ 归零。
     {"name": "应用引导 · 框架生态", "scheme": "indigo",
-     "rows": [["k8s", "workflow", "kitex-examples"],
+     "rows": [["k8s", "workflow"],
               ["hertz", "bootstrap", "middleware", "kitex"]],
      "note": ["hertz.RunServer / kitex.RunServer → bootstrap 组合根",
               "统一组合与优雅关停：排空连接 → 释放资源"],
-     "emph": {"bootstrap"}, "dashed": {"kitex-examples"}},
+     "emph": {"bootstrap"}},
+    {"name": "数据访问", "scheme": "amber",
+     "rows": [["gormx", "redisx", "etcdx", "data", "timertask"]]},
     {"name": "通信 · 服务治理", "scheme": "teal",
      "rows": [["httpx", "nns-endpoint", "network"],
               ["nns", "registry"]],
      "note": ["hertz / kitex → nns → registry（服务发现链）",
               "nns-endpoint → httpx（端点级弹性）"]},
-    {"name": "数据访问", "scheme": "amber",
-     "rows": [["gormx", "redisx", "etcdx", "data", "timertask"]]},
     {"name": "可观测性", "scheme": "violet",
-     "rows": [["logx", "tracing", "metrics"]],
-     "plain_note": ["全矩阵统一可观测门面", "结构化日志 / OTel 链路 / 指标"]},
+     "rows": [["tracing", "metrics"]],
+     "plain_note": ["OTel 链路 / 指标", "日志门面 logx 在基础库带（零依赖地基）"]},
     {"name": "基础库", "scheme": "slate",
-     "rows": [["pkg", "concurrency", "core", "kitx"]]},
+     "rows": [["pkg", "concurrency", "logx"],
+              ["core", "authx"]]},
 ]
 
 # 芯片间依赖箭头：(from, to, style, 颜色 kind)；h=同行相邻水平，arc=同行经行顶间隙的弧线
@@ -184,7 +193,7 @@ def render_svg(theme: str = "light") -> bytes:
     # 页眉
     out.append(f'  <text x="40" y="48" font-size="26" font-weight="700" fill="{P["title"]}">oekit 模块矩阵 · 架构总览</text>')
     out.append(f'  <text x="40" y="74" font-size="13" fill="{P["sub"]}">{n} 个独立发版的 Go 模块（SemVer + 独立 CI）· 依赖自底向上 · github.com/oekit</text>')
-    out.append(f'  <text x="{W - 40}" y="48" font-size="12" fill="{P["badge"]}" text-anchor="end">Go 1.25+ · MIT</text>')
+    out.append(f'  <text x="{W - 40}" y="48" font-size="12" fill="{P["badge"]}" text-anchor="end">Go 1.26+ · MIT</text>')
     # 你的服务
     out.append(f'  <rect x="{BAND_X}" y="96" width="{BAND_W}" height="56" rx="10" fill="{P["svc_fill"]}" stroke="{P["svc_border"]}" stroke-dasharray="6 4"/>')
     out.append(f'  <text x="620" y="130" font-size="15" font-weight="600" fill="{P["svc_text"]}" text-anchor="middle">你的服务 · 业务微服务（Hertz HTTP / Kitex RPC）</text>')

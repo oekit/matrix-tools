@@ -12,7 +12,7 @@
 
 本脚本把承诺变成**可复算的事实**：
 
-- 对每个发版单元（24 根 + 7 嵌套 + 1 伞仓）建临时消费方模块，
+- 对每个发版单元（canonical 口径：根 + 嵌套 + 伞仓）建临时消费方模块，
   `go get <unit>@latest` 后读 `go list -m all`；
 - 记录：模块图规模、第三方模块数、**同仓兄弟单元是否被拖进来**；
 - 断言「隔离 / 零捆绑 / 一次拉齐」三类承诺成立，违例即红。
@@ -28,10 +28,13 @@
    （本脚本第一版把方向写反了——去查「子仓有没有拖进兄弟的重依赖」——实测被
    数据推翻：那样查等于把嵌套模块的存在意义当成违规。）
 3. **兄弟隔离**：消费某个嵌套单元时，不该把同仓的另一个嵌套单元拖进来。
-4. **一次拉齐**：消费伞仓 `oekit` 时，全部 32 个发版单元必须同时在模块图里。
+   真实分层依赖（如 hertz/crudh 建在 hertz/validatorh 之上）用
+   `DECLARED_SIBLING_DEPS` 显式登记——例外必须声明，不许静默豁免；
+   未登记的兄弟拖拽照旧判红。
+4. **一次拉齐**：消费伞仓 `oekit` 时，全部发版单元必须同时在模块图里。
 5. **装得上**（其余判据的**前置条件**）：消费方 `go get <unit>@latest` 必须成功。
    装不上（代理抖动 / 网络 / tag 缺失）时**所有**隔离判据都没有结论 ⇒ 必须**报出来**
-   ——**读不到 ≠ 干净**。旧实现里这条只挂在嵌套模块上 ⇒ 24 个**根模块**任何一个
+   ——**读不到 ≠ 干净**。旧实现里这条只挂在嵌套模块上 ⇒ 任一**根模块**
    装不上，脚本照样打印「✅ 消费面承诺全部成立」（假绿）。
 
 ## 期望值从哪来
@@ -41,7 +44,7 @@
 
 ## 代价与定位
 
-需要联网（走 module proxy），32 个单元约 2-4 分钟——所以它定位成**周巡检**
+需要联网（走 module proxy），全量单元约 2-4 分钟——所以它定位成**周巡检**
 （matrix-tools 的 audit.yml 定时任务），而不是每个 PR 都跑。
 
 用法:
@@ -217,8 +220,23 @@ def check_parent_isolation(child_unit: str, parent_res: dict, base: str) -> list
     return []
 
 
+# ── 已声明的兄弟依赖（**设计分层**，不是泄漏）────────────────────────────
+# 嵌套单元之间的真实分层依赖在此登记（必须带理由写进注释）；未登记的兄弟
+# 拖拽照旧判红。与 cross_org_consumers.json 的 pin 同精神：例外显式声明，
+# 静默豁免 = 假干净。
+DECLARED_SIBLING_DEPS: dict[str, tuple[str, ...]] = {
+    # hertz/crudh 是建在 validatorh 校验原语之上的 CRUD 模式层（hertz#402
+    # 拆分时的显式分层：同 train tag 顺序硬约束 validatorh 先于 crudh 即源于
+    # 此）——消费 crudh 就需要校验，validatorh 随行是真实依赖而非意外拖拽。
+    "hertz/crudh": ("hertz/validatorh",),
+}
+
+
 def check_sibling_isolation(unit: str, res: dict) -> list[str]:
     """兄弟隔离：消费某个嵌套单元时，不该把同仓的另一个嵌套单元拖进来。
+
+    例外：`DECLARED_SIBLING_DEPS` 登记过的（单元, 兄弟）对是**设计分层**
+    （声明制，不许静默豁免）——未登记的拖拽照旧判红。
 
     ⚠️ 「装不上」**不由本函数判**（统一由 `check_installable` 判）：装不上时消费方
        模块图是空的，兄弟泄漏**无从谈起**（无结论 ≠ 通过）⇒ 归到统一判据报，
@@ -228,12 +246,15 @@ def check_sibling_isolation(unit: str, res: dict) -> list[str]:
     if not res.get("ok"):
         return []
     paths = _paths(res)
+    declared = DECLARED_SIBLING_DEPS.get(unit, ())
     parent = unit.split("/")[0]
     for sib in _nested_units():
         if sib.split("/")[0] != parent or sib == unit:
             continue
-        if f"github.com/{ORG}/{sib}" in paths:
-            problems.append(f"{unit}: 把同仓兄弟单元 {sib} 拖进了消费方模块图（依赖隔离被破坏）")
+        if f"github.com/{ORG}/{sib}" in paths and sib not in declared:
+            problems.append(f"{unit}: 把同仓兄弟单元 {sib} 拖进了消费方模块图"
+                            f"（依赖隔离被破坏；若为设计分层依赖，请在 "
+                            f"DECLARED_SIBLING_DEPS 登记并写明理由）")
     return problems
 
 
@@ -259,7 +280,7 @@ def check_installable(unit: str, res: dict) -> list[str]:
       **所有**隔离判据都没有结论 ⇒ 必须**报出来**，不能当成「没问题」。
 
       ⚠️ 旧实现里这条判据**只挂在嵌套模块上**（经 `check_sibling_isolation` 的
-         `if not res.get("ok")` 分支）⇒ **24 个根模块**任何一个装不上时，
+         `if not res.get("ok")` 分支）⇒ **任一根模块**装不上时，
          `check_zero_third_party` 里那句「装不上已在别处报」是**假话**
          ⇒ consumer_probe 照样打印「✅ 消费面承诺全部成立」（假绿）。
       ⇒ 现在装不上对**所有**单元一视同仁（根模块与嵌套模块一致）。
@@ -431,7 +452,7 @@ def _selftest() -> int:
 
     # ⑨ ★ **装不上**必须被抓住 —— 对**所有**单元一视同仁（根模块与嵌套模块一致）。
     #    ⚠️ 旧实现的分派：根模块只跑 check_zero_third_party（装不上时返回 []）
-    #      ⇒ 24 个根模块任何一个装不上，problems 仍是 [] ⇒ 报「✅ 全部成立」（假绿）。
+    #      ⇒ 任一根模块装不上，problems 仍是 [] ⇒ 报「✅ 全部成立」（假绿）。
     #    ⛔ 这组断言就是反证样本：把分派退回旧写法（去掉 check_installable），
     #      它立刻变红（见交付记录里的变异自证）。
     full_ok = {"ok": True, "error": "", "paths": sorted(
@@ -570,7 +591,7 @@ def main() -> int:
 
     # stdout 行缓冲：重定向/管道时 Python 默认块缓冲 ⇒ 整个运行期间日志都是 0 字节，
     # 进程被杀/超时时**一个字都留不下**（2026-10-25 audit.py 踩过同一个坑）。
-    # 本脚本 34 个单元逐个 `go list -m all`，单次要好几分钟 ⇒ 进度必须能实时看见。
+    # 本脚本全量单元逐个 `go list -m all`，单次要好几分钟 ⇒ 进度必须能实时看见。
     try:
         sys.stdout.reconfigure(line_buffering=True)
     except Exception:
