@@ -317,6 +317,7 @@ def case_oracle_deep_changelog() -> None:
     """深度 4 的嵌套模块 CHANGELOG 的破坏性标记必须被独立 oracle 判出来。"""
     fake_gr = types.ModuleType("gen_versions")
     fake_gr.breaking_index = lambda repo: []      # noqa: E731 - 桩：矩阵里什么都没有
+    fake_gr.breaking_exemptions = lambda repo: []  # noqa: E731 - 桩：无豁免（#330 系判据）
     saved = sys.modules.get("gen_versions")
     sys.modules["gen_versions"] = fake_gr
     try:

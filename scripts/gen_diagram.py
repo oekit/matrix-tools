@@ -21,7 +21,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
-from matrix import DESC, MODULES, SITE_REPO, ensure_clean_all, git_env, repo_dir  # noqa: E402
+from matrix import (DESC, MODULES, NESTED_MODULES, SITE_REPO,  # noqa: E402
+                    ensure_clean_all, git_env, repo_dir)
 
 # pkg 芯片标签里的「N 合 1」从 DESC 真相源派生——数字曾被写死成 23，
 # pkg 子包 23→31→33 两次扩张它都不动（与 gen_skill 同款漂移，#117 口径）
@@ -181,7 +182,14 @@ def render_svg(theme: str = "light") -> bytes:
         _fail(f"未知主题 {theme}（可选 {sorted(THEMES)}）")
     P = THEMES[theme]
     out: list[str] = []
+    # 对外计数（#314）：`MODULES` 只是**根模块仓**数——嵌套模块（NESTED_MODULES）
+    # 同样是独立发版的 Go module，旧文案把「23 个仓库」说成「23 个模块」，
+    # 与矩阵快照的模块条目数对不上。三个数字全部从 matrix.py 派生（勿手写）。
+    # 注：BOM 伞仓（matrix.BOM_RELEASE_UNIT）不在图内口径——图只画 Go 模块仓；
+    # 「可 go get 的发版单元」总口径见 matrix.GO_MODULE_COUNT。
     n = len(MODULES)
+    n_nested = len(NESTED_MODULES)
+    n_total = n + n_nested
     out.append(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H_TOTAL}" viewBox="0 0 {W} {H_TOTAL}" font-family="{FONT}">')
     out.append("  <defs>")
     for kind, ac in P["arrows"].items():
@@ -192,7 +200,7 @@ def render_svg(theme: str = "light") -> bytes:
     out.append(f'  <rect x="0.5" y="0.5" width="{W - 1}" height="{H_TOTAL - 1}" rx="16" fill="none" stroke="{P["frame"]}"/>')
     # 页眉
     out.append(f'  <text x="40" y="48" font-size="26" font-weight="700" fill="{P["title"]}">oekit 模块矩阵 · 架构总览</text>')
-    out.append(f'  <text x="40" y="74" font-size="13" fill="{P["sub"]}">{n} 个独立发版的 Go 模块（SemVer + 独立 CI）· 依赖自底向上 · github.com/oekit</text>')
+    out.append(f'  <text x="40" y="74" font-size="13" fill="{P["sub"]}">{n} 个模块仓库（另有 {n_nested} 个嵌套模块，共 {n_total} 个发版模块）· 依赖自底向上 · github.com/oekit</text>')
     out.append(f'  <text x="{W - 40}" y="48" font-size="12" fill="{P["badge"]}" text-anchor="end">Go 1.26+ · MIT</text>')
     # 你的服务
     out.append(f'  <rect x="{BAND_X}" y="96" width="{BAND_W}" height="56" rx="10" fill="{P["svc_fill"]}" stroke="{P["svc_border"]}" stroke-dasharray="6 4"/>')

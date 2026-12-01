@@ -121,6 +121,9 @@ G_OWN_PATH_RE = re.compile(r"github\.com/oekit/([a-z0-9][a-z0-9-]*(?:/[a-z0-9][a
 G_URLISH = {"issues", "pull", "pulls", "requests", "blob", "tree", "releases",
             "actions", "wiki", "compare", "discussions", "labels", "milestones",
             "projects", "security", "graphs", "network", "settings"}
+# 行首（可不加粗）的 conventional commits 爆破标记：`refactor!:` / `fix(scope)!:` ——
+# 与加粗 `**feat!**` 同族的**刻意**标注（#330 判据②：标注赢过正文否定语）
+CC_BANG_RE = re.compile(r"^[a-z]+(?:\([^)]*\))?!:")
 # G2：旧 → 新 的路径映射（箭头是**结构性**标记，与中文措辞无关，比词表稳）
 G_ARROW_RE = re.compile(r"`?([A-Za-z0-9_./-]+)`?\s*(?:→|->)\s*`?([A-Za-z0-9_./-]+)`?")
 # 跟随依赖升级：本仓 API 未变，破坏性归属被依赖仓。
@@ -154,6 +157,51 @@ SUSPECT_TEXT_RE = re.compile(r"(结构重置|目录正名|路径变更|历史与
 # 标记行必须**顶格**（不以空白开头）才作数——缩进的 `**breaking**：...` 多为
 # 上一条 bullet 的续行（logx 即如此），由信号 B 随父条目一并收录。
 STANDALONE_BREAK_RE = re.compile(r"^\*\*[^*]*(?:breaking|不兼容|破坏性)[^*]*\*\*", re.I)
+
+# ---------- #330：明确否定语（「签名不变，零 breaking」）不入 breakingIndex ----------
+#
+# redisx v0.16.9 / etcdx v0.4.1 / data v0.25.2 实测（oekit#330）：条目正文写着
+#   - refactor：`PeriodLimit.Close` … 防重入收编 …（签名不变，零 breaking）
+# 旧实现按裸关键词收（BREAK_WORD_RE 命中 "breaking" 子串）⇒ BreakingOf 给下游
+# 返回**自述零破坏**的假破坏项，按条目生成迁移说明会产出不存在的破坏性变更。
+#
+# 判据（三条同时成立才剔除——宁漏勿误杀）：
+#   ① 合并续行后的完整条目命中否定语，否定词与破坏性词**紧邻**：
+#      零/非/无/并非/不是/不构成/不涉及/不造成/不带 + breaking/破坏性变更/
+#      破坏性/破坏/不兼容，以及 non-breaking / no breaking。
+#      「签名不变」单独出现**不**算否定语——data v0.20.0 的真破坏条目
+#      「⚠️ breaking：`data/gormx` 壳移除 OpenPureGoSQLite…调用 …（签名不变）」
+#      也含这四个字（签名不变、调用点要改 import ⇒ 迁移面真实存在）。
+#   ② 该条目的破坏性判定**只**来自弱信号 B（行内裸关键词命中），没有刻意标注：
+#      显式 `### Breaking` 段（A）、顶格粗体标记（E）、加粗 BREAKING 前缀、
+#      conventional 爆破标记 `**feat!**`（D）、「提升…模块根」加粗前缀（C）
+#      都算刻意标注——作者画了标注，标注赢过正文里的否定语
+#      （hertz v0.19.0「refactor!: …import 路径全不变零 breaking」即矛盾书写，
+#      刻意标注在先，保持收录）。
+#   ③ E 路/G 路（路径移除/死路径）是**客观事实**，否定语不影响它们。
+# 被剔除条目**不进 suspects**：条目自述排除、语义明确，与「机器判不了语义」的
+# suspects 定位相反，进 suspects 只会制造人工裁决噪音。剔除明细（含原因）由
+# :func:`breaking_exemptions` 返回，audit oracle 按同源判据豁免——否则独立
+# oracle 会把每条「零 breaking」都当成「矩阵漏收」永远判红。
+NEG_BREAK_RE = re.compile(
+    r"(?i)(?:零|非|无|并非|不是|不构成|不涉及|不造成|不带)\s*(?:的)?\s*"
+    r"(?:breaking(?:\s*change)?|破坏性变更|破坏性|破坏|不兼容)"
+    r"|\bnon[\s-]?breaking\b|\bno\s+breaking\b")
+
+# ---------- #313：条目截断口径 ----------
+#
+# Line 仍截到 200 字符（产物形状不变，下游按 200 上限解析不受影响），但**截断
+# 发生时**以「…」收尾（line[:199] + "…"，总长仍 ≤ 200）⇒ 消费方可从值本身
+# 辨认截断，不再把截断值当完整原文。110/236 条恰好停在半个词上的历史形态
+# （末尾无任何标记）即此问题的实证。完整原文以各仓 CHANGELOG.md 为准。
+BREAK_LINE_MAX = 200
+
+
+def _truncate_line(line: str) -> str:
+    """#313：超长条目截到 200 字符并以「…」收尾；不超长原样返回。"""
+    if len(line) > BREAK_LINE_MAX:
+        return line[:BREAK_LINE_MAX - 1] + "…"
+    return line
 
 
 def has_breaking_annotation(section: str) -> bool:
@@ -600,45 +648,73 @@ def _is_path_removal(text: str, repo: str) -> bool:
     return repo in names
 
 
-def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], list[dict]]:
+def parse_changelog_breaking(text: str, repo: str = "",
+                             excluded: list[dict] | None = None,
+                             ) -> tuple[list[dict], list[dict]]:
     """解析 CHANGELOG 文本 → (破坏性条目, 疑似破坏性条目)。
 
     破坏性条目形如 {"version": "v0.4.0", "line": "…"}。
     疑似条目（`**refactor(...)**` / `### Changed` 段——机器判不了语义）单独返回，
     供 audit 打提示，不进 breakingIndex。
     `repo` 供 E 路判定路径归属（谁的仓）。
+    `excluded` 给了就收集「有明确排除判据而不入 breakingIndex」的条目
+    （#330 否定语剔除；shape：{"version", "line", "reason": "negation:<命中语>"}），
+    供 breaking_exemptions() / audit oracle 同源对账——不给则照旧只返回二元组，
+    既有调用方不受影响。
     """
     items: list[dict] = []
     suspects: list[dict] = []
     seen: set[tuple[str, str]] = set()
     seen_suspect: set[tuple[str, str]] = set()
+    seen_excluded: set[tuple[str, str]] = set()
     cur_version: str | None = None
     in_break = False
     implicit_break = False
     in_suspect_section = False
     buf: list[str] = []
     keep = False
+    # 刻意标注（#330 判据②）：A 显式 Breaking 段 / E 顶格粗体标记 /
+    # 加粗 BREAKING 前缀 / D `**feat!**` 爆破 / C 提升+模块根——任一命中即
+    # 「作者刻意标注过破坏性」，正文里的否定语不得推翻它。
+    strong = False
     suspect = False
 
     def flush():
-        nonlocal buf, keep, suspect
+        nonlocal buf, keep, suspect, strong
         if buf:
             line = re.sub(r"\s+", " ", " ".join(s.strip() for s in buf)).strip()
             # 信号 E 在**合并续行后**判定：路径标识常在续行里
             # G 路在**合并续行后**判定：路径标识常在续行里
-            if cur_version and (keep or _is_path_removal(line, repo)
-                               or _has_dead_own_path(line, repo)):
-                key = (cur_version, line)
-                if key not in seen:
-                    seen.add(key)
-                    items.append({"version": cur_version, "line": line[:200]})
+            objective = _is_path_removal(line, repo) or _has_dead_own_path(line, repo)
+            if cur_version and (keep or objective):
+                # #330：弱关键词命中 + 明确否定语 + 无刻意标注 ⇒ 不入账。
+                # E 路/G 路是客观事实（objective），不受否定语影响。
+                neg = NEG_BREAK_RE.search(line)
+                if neg and not strong and not objective:
+                    if excluded is not None:
+                        key = (cur_version, line)
+                        if key not in seen_excluded:
+                            seen_excluded.add(key)
+                            excluded.append({
+                                "version": cur_version,
+                                "line": _truncate_line(line),
+                                "reason": f"negation:{neg.group(0).strip()}",
+                            })
+                else:
+                    key = (cur_version, line)
+                    if key not in seen:
+                        seen.add(key)
+                        items.append({"version": cur_version,
+                                      "line": _truncate_line(line)})
             elif cur_version and suspect:
                 key = (cur_version, line)
                 if key not in seen_suspect:
                     seen_suspect.add(key)
-                    suspects.append({"version": cur_version, "line": line[:200]})
+                    suspects.append({"version": cur_version,
+                                     "line": _truncate_line(line)})
         buf = []
         keep = False
+        strong = False
         suspect = False
 
     for raw_line in text.splitlines():
@@ -673,6 +749,7 @@ def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], lis
             in_suspect_section = False
             buf = [raw_line.strip()]
             keep = True
+            strong = True   # #330：顶格粗体标记是刻意标注，否定语不得推翻
             continue
         m = ITEM_RE.match(raw_line)
         if m:
@@ -683,6 +760,19 @@ def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], lis
             # 信号 C：本仓自身的包路径提升（加粗前缀含「提升」+「模块根」）
             bold = BOLD_PREFIX_RE.match(body.strip())
             prefix = bold.group(1) if bold else ""
+            # #330 判据②：刻意标注面（与 keep 的弱关键词命中分开记账）
+            strong = bool(
+                in_break
+                or implicit_break
+                # 加粗 BREAKING 前缀（`- **BREAKING** ...`，has_breaking_annotation
+                # 的 B 路刻意形态）也算——标注在加粗里，不是散文提及
+                or (bool(bold) and bool(BREAK_WORD_RE.search(prefix)))
+                or ("提升" in prefix and "模块根" in prefix)
+                # 信号 D：conventional commits 的破坏性标记（`**feat!**` / `**fix!**`）
+                or ("!" in prefix)
+                # 未加粗的行首 `refactor!:` / `fix(scope)!:` 同属刻意标注
+                or bool(CC_BANG_RE.match(body.strip()))
+            )
             keep = (
                 in_break
                 or bool(BREAK_WORD_RE.search(body))
@@ -705,7 +795,8 @@ def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], lis
         # 是不是破坏性，记为疑似供 audit 提示
         if not buf and cur_version and raw_line.strip() and not raw_line.startswith("#") \
                 and SUSPECT_TEXT_RE.search(raw_line):
-            suspects.append({"version": cur_version, "line": re.sub(r"\s+", " ", raw_line.strip())[:200]})
+            suspects.append({"version": cur_version,
+                             "line": _truncate_line(re.sub(r"\s+", " ", raw_line.strip()))})
         flush()
 
     flush()
@@ -721,17 +812,6 @@ def _prefix_version(v: str, prefix: str) -> str:
         p = part.strip()
         out.append(p if "/" in p else f"{prefix}{p}")
     return " + ".join(out)
-
-
-def _scan_changelog(path: Path, prefix: str = "", repo: str = "") -> list[dict]:
-    """扫一个 CHANGELOG.md 的破坏性条目（版本号按 prefix 加嵌套模块前缀）。"""
-    if not path.exists():
-        return []
-    text = path.read_text(encoding="utf-8")
-    items, _ = parse_changelog_breaking(text, repo=repo)
-    for it in items:
-        it["version"] = _prefix_version(it["version"], prefix)
-    return items
 
 
 def _nested_module_dirs(root: Path) -> list[tuple[Path, str]]:
@@ -797,6 +877,274 @@ def _split_by_module(items: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
+# ---------- 归属判据（#332 / #342 / #343）：条目自述归属 ≠ 当前单元 ⇒ 不入账 ----------
+#
+# 四类实测缺陷（oekit#332/#342/#343）：
+#   · registry 根 v0.5.15 与 registry/nacos v0.1.14 的条目写着
+#     「**BREAKING**（nacosimpl v0.2.0，0.x minor）删 nacosimpl.GetPodIP」——
+#     该符号属于同仓嵌套单元 registry/nacosimpl，根模块与 nacos 都没这符号；
+#   · timertask/redis v0.2.20 的条目写「**BREAKING**：local.Clock 接口新增
+#     NewTimer」——local 是根模块的子包，redis 嵌套单元不导出它；
+#   · bootstrap/nacos v0.3.27 的条目写「上游 nns v0.12.0 **BREAKING**」——
+#     破坏性归属上游 nns 仓，bootstrap/nacos 自己的 API 零变化；
+#   · logx 四个嵌套段原样复制根模块的「BaseLogger.Level 字段改 AtomicLevel」
+#     （只换版本号）——符号从来不在嵌套模块源码里（oekit#342）；
+#   · core/tracing/hertz/kitex 拆分出的嵌套模块把根模块拆包事件记成自己
+#     v0.1.0 首版 Breaking——嵌套单元首发版没有「旧版本」，无升级可断
+#     （oekit#343；timertask/redis v0.2.0「从根包迁出」、nns/nacos v0.1.0
+#     「承接自根包迁出」同形态）。
+#
+# 判据（按决定力排序，命中即停；判不出 ⇒ 保守保留，宁漏勿误杀）：
+#   R1 首发版（#343）：嵌套单元条目版本 == 该单元**远端最早的 tag** ⇒ 剔除。
+#      语义：该模块生来就是这个 API，不存在可被破坏的旧版本；旧路径消费方
+#      的破坏记录在根模块条目里（那里不受本门影响）。
+#   R2 上游归属（#332-3）：「上游 <repo> vX.Y.Z」且破坏性词在邻近 ⇒ 剔除。
+#   R3 版本限定自述（#332-1）：「<嵌套路径> vX.Y.Z」且条目含破坏性词 ⇒
+#      自述归属该嵌套单元：只保留在它自己的条目里，其余单元剔除
+#      （registry 根/nacos 的 GetPodIP 条目由此剔除，nacosimpl 保留）。
+#   R4 符号限定自述（#332-2/4）：「<小写包限定>.<Symbol>」且包限定能解析成
+#      本仓单元（嵌套路径 / 有 go.mod 的目录 / 有 .go 文件则上溯最近
+#      go.mod 祖先）⇒ 唯一解析结果 ≠ 当前单元 ⇒ 剔除（local.Clock → 根模块）。
+#      多个互不一致的解析结果 ⇒ 判不出 ⇒ 保留。
+#   R5 镜像复制（#342）：嵌套单元条目 + 同文本条目存在于根单元（同一列车
+#      镜像的铁证）+ 条目里全部「点限定符号链」的链名与链头在嵌套模块
+#      非**测试** .go 的**声明面**（type/func/var/const）里都不存在
+#      ⇒ 剔除。三重护栏缺一不可——单独的「符号不存在」会误杀
+#      「删符号」类真条目（nacosimpl v0.2.0 删 GetPodIP 时符号已从源码消失）。
+# R1/R2 需要远端 tag / 文本判据；R3-R5 纯本地可判。
+UPSTREAM_BREAK_RE = re.compile(
+    r"(?:上游|upstream)\s+([a-z][a-z0-9-]*)\s+v\d+\.\d+\.\d+", re.I)
+QUALIFIED_SYM_RE = re.compile(r"(?<![\w./])([a-z][a-z0-9]*)\.([A-Z][A-Za-z0-9_]*)")
+# 点限定符号链：A.B / A.B.C（链头可大写可小写；链身必须大写字母开头，排除
+# `go.mod`、`d time.Duration` 这类小写尾巴与文件名）
+CHAIN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)+")
+
+_UNIT_DECLS_CACHE: dict[tuple[str, str], set[str] | None] = {}
+
+
+def _unit_decl_names(repo: str, rel: str) -> set[str] | None:
+    """嵌套模块目录（非测试 .go）的声明名集合；目录读不到 ⇒ None（判不了）。
+
+    只认 type/func/var/const 声明（含方法），不认引用与测试文件——
+    hlog 嵌入 `logx.BaseLogger`（引用）但从不声明它；BaseLogger.Level 的
+    定义处是根模块 base.go（#342 的判据正要区分这两者）。
+    """
+    key = (repo, rel)
+    if key in _UNIT_DECLS_CACHE:
+        return _UNIT_DECLS_CACHE[key]
+    d = repo_dir(repo, BASE) / rel
+    if not d.is_dir():
+        _UNIT_DECLS_CACHE[key] = None
+        return None
+    names: set[str] = set()
+    for go in sorted(d.glob("**/*.go")):
+        if go.name.endswith("_test.go") or "vendor" in go.parts:
+            continue
+        try:
+            src = go.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in re.finditer(r"(?m)^\s*(?:type|func|var|const)\s+(?:\([^)]*\)\s*)?"
+                             r"([A-Za-z_][A-Za-z0-9_]*)", src):
+            names.add(m.group(1))
+    _UNIT_DECLS_CACHE[key] = names
+    return names
+
+
+def _resolve_qualifier(q: str, repo: str, root: Path,
+                       nested_paths: list[str]) -> tuple[str, ...] | None:
+    """小写包限定符 → 本仓单元；解析不了 ⇒ None。
+
+    返回 ("nested", path) / ("root",)。只在本仓目录树上解析——`time.Duration`
+    这类 stdlib 限定与本仓目录对不上时自然返回 None。
+    """
+    if q in nested_paths:
+        return ("nested", q)
+    d = root / q
+    if not d.is_dir():
+        return None
+    if (d / "go.mod").exists():
+        return ("nested", q)
+    if not any(d.glob("*.go")):
+        return None
+    # 无独立 go.mod、有 .go ⇒ 根模块（或某嵌套模块）的子包：上溯最近 go.mod
+    # 祖先定归属（timertask/local → timertask 根模块）
+    parts = q.split("/")
+    for i in range(len(parts) - 1, 0, -1):
+        anc = "/".join(parts[:i])
+        if (root / anc / "go.mod").exists():
+            return ("nested", anc)
+    return ("root",)
+
+
+def _entry_owner(text: str, repo: str, root: Path,
+                 nested_paths: list[str]) -> tuple[tuple[str, ...], bool] | None:
+    """条目自述归属（#332 判据 R2/R3/R4）。
+
+    返回 (归属, 决定性) / None（判不出）：
+      (("upstream", 仓名), True)   R2——「上游 nns v0.12.0 BREAKING」
+      (("nested", 路径), True)     R3——「（nacosimpl v0.2.0，0.x minor）删 …」
+      (("root",) / ("nested", …), False)  R4——小写包限定符号（local.Clock）
+    多个互不一致的本仓归属信号 ⇒ None（宁可漏剔，不误杀）。
+
+    R4 刻意**非决定性**：包限定符按**当前**目录树解析，而「历史上的根模块子包」
+    后来可能拆成嵌套模块（hertz v0.12.0 删 hertztracer.ServerOption 时
+    hertztracer 还是根模块的子包，如今是嵌套模块）⇒ 按 R4 把「历史根模块条目」
+    剔出根模块是时序错位（实测误杀 2 条）。R4 只在一种方向上可信：
+    **嵌套单元的条目里出现解析到根模块的包限定**（timertask/redis 的
+    「local.Clock」——local 至今是根模块子包）。
+    """
+    # R2：上游仓的破坏性——「上游 nns v0.12.0 **BREAKING**」
+    for m in UPSTREAM_BREAK_RE.finditer(text):
+        tail = text[m.end():m.end() + 60]
+        if BREAK_WORD_RE.search(tail):
+            return (("upstream", m.group(1)), True)
+    # R3：版本限定的嵌套单元自述——「（nacosimpl v0.2.0，0.x minor）删 …」。
+    # 要求条目含破坏性词：纯依赖引用（「配合 bootstrap/nacos v0.3.0 延迟注册」）
+    # 不是归属声明。
+    if BREAK_WORD_RE.search(text):
+        owners: set[tuple[str, ...]] = set()
+        for p in sorted(nested_paths, key=len, reverse=True):
+            if re.search(rf"(?<![\w/]){re.escape(p)}\s+v\d+\.\d+\.\d+", text):
+                owners.add(("nested", p))
+        if len(owners) == 1:
+            return (next(iter(owners)), True)
+        if owners:
+            return None
+        # R4：小写包限定符号——local.Clock（根模块子包）/ nacosimpl.GetPodIP
+        for m in QUALIFIED_SYM_RE.finditer(text):
+            got = _resolve_qualifier(m.group(1), repo, root, nested_paths)
+            if got:
+                owners.add(got)
+        if len(owners) == 1:
+            return (next(iter(owners)), False)
+    return None
+
+
+def _filter_attribution(items: list[dict], repo: str, root: Path,
+                        tags: list[str]) -> tuple[list[dict], list[dict]]:
+    """归属三道门（R1 首发版 / R2-R4 自述归属 / R5 镜像复制）。
+
+    返回 (保留条目, 剔除条目+reason)。`items` 须为**全量集合**（根 + 嵌套）——
+    R5 的镜像判据要在全集里找「同文本的根单元条目」。
+    """
+    nested_paths = [rel for _, rel in _nested_module_dirs(root)]
+    first_tag: dict[str, str] = {}
+    for t in tags:
+        if "/" not in t:
+            continue
+        p, v = t.rsplit("/", 1)
+        k = _ver_key(v)
+        if p not in first_tag or k < _ver_key(first_tag[p]):
+            first_tag[p] = v
+    root_lines = {it["line"] for it in items
+                  if "/" not in it.get("version", "").split(" + ")[0]}
+    kept: list[dict] = []
+    dropped: list[dict] = []
+    for it in items:
+        ver = str(it.get("version", ""))
+        head = ver.split(" + ")[0]
+        unit = head.rsplit("/", 1)[0] if "/" in head else ""
+        line = it.get("line", "")
+        # R1 首发版（#343）：嵌套单元条目版本 == 该单元远端最早 tag
+        if unit and first_tag.get(unit) and head == f"{unit}/{first_tag[unit]}":
+            dropped.append({**it, "reason": "first-release"})
+            continue
+        # R2-R4：条目自述归属
+        got = _entry_owner(line, repo, root, nested_paths)
+        if got is not None:
+            owner, decisive = got
+            if decisive:
+                if owner[0] == "upstream":
+                    dropped.append({**it, "reason": f"owner:上游 {owner[1]}"})
+                    continue
+                owner_unit = owner[1] if owner[0] == "nested" else ""
+                if owner_unit != unit:
+                    dropped.append({**it,
+                                    "reason": f"owner:{owner_unit or '根模块'}"})
+                    continue
+                # owner == 当前单元 ⇒ 自证归属，跳过 R5（删符号类真条目的保命符）
+                kept.append(it)
+                continue
+            # R4（非决定性）：只在「嵌套单元条目 + 解析到根模块」方向剔除
+            if unit and owner == ("root",):
+                dropped.append({**it, "reason": "owner:根模块"})
+                continue
+            if not unit and owner == ("root",):
+                kept.append(it)   # 根模块条目提及自己的子包（local.Clock）——正常
+                continue
+            # 其余 R4 方向（含歧义）判不出 ⇒ 落到 R5
+        # R5 镜像复制（#342）：根单元有同文本条目 + 符号链全部不在嵌套声明面
+        if unit and line in root_lines:
+            chains = sorted(set(CHAIN_RE.findall(line)))
+            decls = _unit_decl_names(repo, unit)
+            if chains and decls is not None:
+                unknown = [c for c in chains
+                           if c not in decls and c.split(".")[0] not in decls]
+                if len(unknown) == len(chains):
+                    dropped.append({**it, "reason": "mirror-symbol"})
+                    continue
+        kept.append(it)
+    return kept, dropped
+
+
+def _breaking_scan(repo: str) -> tuple[list[dict], list[dict]]:
+    """解析 CHANGELOG + 三道数据质量门 → (breakingIndex 条目, 被剔除条目)。
+
+    被剔除条目每条带 reason（判据出处见各 issue）：
+      negation:*       #330 自述零破坏（弱关键词 + 否定语紧邻 + 无刻意标注）
+      untagged:<tag>   #331 条目版本从未打 tag（消费者按 Version 对账会 404）
+      first-release    #343 嵌套单元首发版（生来即此 API，无旧版本可破坏）
+      owner:<单元>     #332 条目自述归属别的单元（同仓嵌套 / 根模块 / 上游仓）
+      mirror-symbol    #342 根模块变更被整段镜像进嵌套段、符号不在嵌套源码
+    远端 tag 读不到 ⇒ tag 对账类判据（untagged / first-release）本轮**不启用**
+    并告警——读不到 ≠ 没有：不剔除，也绝不假装「已核对」（#79 口径）。
+    """
+    root = repo_dir(repo, BASE)
+    excluded: list[dict] = []
+    root_cl = root / "CHANGELOG.md"
+    items: list[dict] = []
+    if root_cl.exists():
+        items, _ = parse_changelog_breaking(root_cl.read_text(encoding="utf-8"),
+                                            repo=repo, excluded=excluded)
+    for sub, rel in _nested_module_dirs(root):
+        # 嵌套模块的路径标识是 `github.com/oekit/<root>/<rel>`，归属判据认根仓名；
+        # 前缀用**完整子路径**（与嵌套 tag 前缀同形）
+        p = sub / "CHANGELOG.md"
+        if not p.exists():
+            continue
+        its, sx = parse_changelog_breaking(p.read_text(encoding="utf-8"),
+                                           repo=repo, excluded=excluded)
+        for it in its:
+            it["version"] = _prefix_version(it["version"], f"{rel}/")
+        items.extend(its)
+        for it in sx:
+            it["version"] = _prefix_version(it["version"], f"{rel}/")
+        excluded.extend(sx)
+    items = _dedupe_breaking(items)
+    seen_ex: set[tuple[str, str]] = set()
+    excluded = [e for e in excluded
+                if (e["version"], e["line"]) not in seen_ex
+                and not seen_ex.add((e["version"], e["line"]))]
+    try:
+        tags = _remote_tags(repo)
+    except Exception as e:  # noqa: BLE001 — 读不到 ≠ 没有：门禁不启用并告警
+        print(f"⚠️ {repo}: 远端 tag 读不到（{e}）⇒ #331 tag 对账与 #343 首发版判据"
+              f"本轮不启用（条目全保留，不是豁免）", file=sys.stderr)
+        return items, excluded
+    tagset = set(tags)
+    kept: list[dict] = []
+    for it in items:
+        parts = [p.strip() for p in str(it.get("version", "")).split(" + ")]
+        missing = [p for p in parts if p not in tagset]
+        if missing:
+            excluded.append({**it, "reason": f"untagged:{missing[0]}"})
+            continue
+        kept.append(it)
+    kept, dropped = _filter_attribution(kept, repo, root, tags)
+    return kept, excluded + dropped
+
+
 def breaking_index(repo: str) -> list[dict]:
     """扫 CHANGELOG.md，收集 breaking 事件 → {version, line}。
 
@@ -806,18 +1154,26 @@ def breaking_index(repo: str) -> list[dict]:
     v0.1.0`）——嵌套模块的破坏性变更同样是下游必断的（如 timertask v0.2.0
     把 Redis 后端迁至嵌套模块），只扫根 CHANGELOG 会漏掉它们。
 
-    ⚠️ 本函数是**全量集合**（根模块 + 嵌套模块）——audit 的双向门禁
+    ⚠️ 本函数是**全量集合**（根 + 嵌套）——audit 的双向门禁
     （`check_breaking_index`：逐条比对「产物 vs 解析器输出」）与 breaking
     oracle（要求**每个** CHANGELOG 段的破坏性标记都被索引覆盖）都按这个
     口径。**按模块拆分**请用 :func:`breaking_index_by_module`。
+
+    ⚠️ 数据质量门（#330/#331/#332/#342/#343）：自述零破坏、未打 tag 版本、
+    嵌套首发版、自述归属他单元、镜像复制五类条目**不入账**；剔除明细
+    （含 reason）见 :func:`breaking_exemptions`。
     """
-    root = repo_dir(repo, BASE)
-    items = _scan_changelog(root / "CHANGELOG.md", repo=repo)
-    for sub, rel in _nested_module_dirs(root):
-        # 嵌套模块的路径标识是 `github.com/oekit/<root>/<rel>`，归属判据认根仓名；
-        # 前缀用**完整子路径**（与嵌套 tag 前缀同形）
-        items.extend(_scan_changelog(sub / "CHANGELOG.md", prefix=f"{rel}/", repo=repo))
-    return _dedupe_breaking(items)
+    return _breaking_scan(repo)[0]
+
+
+def breaking_exemptions(repo: str) -> list[dict]:
+    """被数据质量门剔除的条目（{"version", "line", "reason"}）。
+
+    audit oracle 按此**同源**豁免「原文有破坏性标记但 breakingIndex 未覆盖」——
+    否则 #330 剔掉的「零 breaking」条目会被独立 oracle 当「矩阵漏收」永远判红。
+    判据单源在本文件（_breaking_scan），oracle 不复刻第二份。
+    """
+    return _breaking_scan(repo)[1]
 
 
 def breaking_index_by_module(repo: str) -> dict[str, list[dict]]:

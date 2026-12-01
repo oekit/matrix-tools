@@ -411,6 +411,20 @@ def case_C3_breaking_api_present(gmg=gen_matrix_go) -> None:
             "matrix.go 必须零 import（机读快照，不许引入依赖）")
 
 
+def case_H1_line_comment_documents_truncation(gmg=gen_matrix_go) -> None:
+    """**#313**：Breaking.Line 的公开注释必须如实描述截断口径（最多 200 字符、
+    截断以「…」收尾）并指明完整原文出处（各仓 CHANGELOG）——不许再声称
+    「Line 是 CHANGELOG 里的原文条目」而值实际是截断文本。"""
+    src = gmg.render(_fixture_modules(), "v0.2.0", "2026-01-01T00:00:00Z")["matrix.go"]
+    ok_old_gone = "Line 是 CHANGELOG 里的原文条目。" not in src
+    m = src[src.index("type Breaking struct"):src.index("type Module struct")]
+    ok_trunc = "200" in m and "…" in m and "截断" in m
+    ok_source = "CHANGELOG.md" in m and "github.com/oekit/" in m
+    _record("H1", ok_old_gone and ok_trunc and ok_source,
+            f"Line 注释必须写明截断口径与原文出处：old_gone={ok_old_gone} "
+            f"trunc={ok_trunc} source={ok_source} 注释段={m[:200]!r}")
+
+
 CONSUMER_MAIN = textwrap.dedent("""
     package main
 
@@ -626,6 +640,8 @@ CASES = [
      case_G2_ghost_skipped_falls_through_to_real_tag, ["G2"]),
     ("G3 #294：tag 未 fetch 到 ⇒ 不下结论（#79 口径）",
      case_G3_missing_tag_yields_no_verdict, ["G3"]),
+    ("H1 #313：Line 注释如实描述截断口径与原文出处",
+     case_H1_line_comment_documents_truncation, ["H1"]),
 ]
 
 
