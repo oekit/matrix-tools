@@ -132,6 +132,8 @@ jobs:
         run: python3 scripts/install_lines_selftest.py
       - name: GOTOOLCHAIN 钉面自测（按仓 go 指令钉版本，失败信息带 toolchain_note）
         run: python3 scripts/gotoolchain_env_selftest.py
+      - name: PR 落地失败收尾自测（edit 失败后仓库必须归位 main、工作树干净、分支已删、异常原样抛出）
+        run: python3 scripts/prkit_cleanup_selftest.py
       - name: 闭合规划器模拟自测（读 main 工作树，残留口径=走完应为 0）
         run: python3 scripts/floor_closure_plan_selftest.py
       - name: tag 可达性自测（悬空 tag 判出，peeled 行取 sha 不打 API）

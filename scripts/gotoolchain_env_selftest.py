@@ -129,6 +129,17 @@ def case_sumdb_policy() -> None:
     apply_sumdb_policy(env)
     check(env.get("GONOSUMDB") in (None, os.environ.get("GONOSUMDB", "")),
           "已设 GOPRIVATE（已蕴含跳 sumdb）⇒ 不再注入")
+    # 2026-12-02 实测缺陷：GOSUMDB 指向镜像（非 off）时镜像照样查 sumdb ⇒
+    # 收录窗口照样命中 ⇒ 不能把它当「调用方已自设策略」而放弃矩阵豁免。
+    env = dict(os.environ, GOSUMDB="sum.golang.google.cn")
+    apply_sumdb_policy(env)
+    check("github.com/oekit/*" in (env.get("GONOSUMDB") or ""),
+          f"GOSUMDB=镜像（非 off）⇒ 仍须注入矩阵路径豁免：{env.get('GONOSUMDB')!r}")
+    # GOPRIVATE 只盖别的域 ⇒ 不蕴含跳矩阵路径的 sumdb ⇒ 仍须注入。
+    env = dict(os.environ, GOPRIVATE="git.enjoye.top/*")
+    apply_sumdb_policy(env)
+    check("github.com/oekit/*" in (env.get("GONOSUMDB") or ""),
+          f"GOPRIVATE 只盖别的域 ⇒ 仍须注入矩阵路径豁免：{env.get('GONOSUMDB')!r}")
 
 
 def case_tidy_retry() -> None:
