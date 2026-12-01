@@ -229,6 +229,12 @@ DECLARED_SIBLING_DEPS: dict[str, tuple[str, ...]] = {
     # 拆分时的显式分层：同 train tag 顺序硬约束 validatorh 先于 crudh 即源于
     # 此）——消费 crudh 就需要校验，validatorh 随行是真实依赖而非意外拖拽。
     "hertz/crudh": ("hertz/validatorh",),
+
+    # registry/nacosimpl 的 ConfigStore 收编 registry/nacos.BridgeHooks 单源
+    # （registry#302：Listen/Cancel 是对同一 IConfigClient 的同一对 SDK 调用，
+    # hooks 逐字近同副本纯冗余）。两单元同为 nacos-sdk 重依赖嵌套模块——
+    # 兄弟拖拽不新增任何第三方权重，是显式分层复用而非隔离泄漏（mt#374）。
+    "registry/nacosimpl": ("registry/nacos",),
 }
 
 
