@@ -112,6 +112,8 @@ jobs:
         run: python3 scripts/gen_agents_selftest.py
       - name: BOM 生成器 Go 地板自测（取不到 go.mod 必须报错，不许兜底假地板）
         run: python3 scripts/gen_matrix_go_selftest.py
+      - name: breaking 解析契约自测（否定短语守卫「零 breaking」不误收 #330 / 截断带标记 #313 / 真破坏不漏收——守卫失效或无标记截断即红）
+        run: python3 scripts/breaking_parse_contract_selftest.py
       - name: 审计远端事实缓存自测（同仓只读一次，失败态也不许重打网络）
         run: python3 scripts/tag_cache_selftest.py
       - name: 地板对齐自测（深层嵌套模块必须扫得到，vendor 必须排除）
