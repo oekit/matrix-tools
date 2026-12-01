@@ -52,6 +52,11 @@
    "repo": "pkg",
    "tag": "v0.56.1",
    "reason": "2026-11-22 14:00 发布（LRU TryLock 性能补丁 #572），晚于并发会话 08:47 的裸 tag v0.57.0（#571 pii/subhub 上移）5h13m；数字倒挂致 @latest 落后于实际内容。处置：v0.57.1（14:4x 发布，内容含 v0.56.1 全部 + #571）收敛主线，v0.56.1 保留为已发布旁支（CHANGELOG v0.57.1 节已声明时序），v0.57.0 裸 tag 已按发布事实补 Release；不删 tag。"
+  },
+  {
+   "repo": "timertask",
+   "tag": "v0.2.23",
+   "reason": "2026-12-01 21:27 发布（晚于同线 v0.6.0 21:09 十余分钟）：本意是嵌套单元 redis/v0.2.23 的发版点，release_train 打点落到了根路径（root v0.2.23 与 redis/v0.2.23 同窗相隔数分钟，根 tag 内容为该次 train 的树）。root 线真实主线在 v0.6.x，v0.2.23 不在主线版本线上。处置：redis/v0.2.23 为该嵌套单元的正规发布（其 Release 与 CHANGELOG 节齐备），根 v0.2.23 保留作事实存档；不删 tag（重推中毒风险 oekit/.github#5）。"
   }
  ]
 }
