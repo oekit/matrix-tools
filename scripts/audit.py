@@ -33,6 +33,7 @@ import subpkg_claims  # noqa: E402  子包口径的提取层（与 DESC 子包�
 import gen_matrix_go  # noqa: E402  （只用它的退出码契约 EXIT_* / classify_check）
 import dep_gate  # noqa: E402  （分层无环门禁，2026-11-27 P1；只用 classify 契约）
 import code_pattern_gate  # noqa: E402  （代码模式机检 gate B1：Close/_ = /go func/裸 Option）
+import root_dep_gate  # noqa: E402  （根模块第三方依赖棘轮 gate：重依赖长回根 go.mod 即红，matrix-tools#372）
 from install_lines import check_readme_install_lines, nested_units_of  # noqa: E402
 from verify_release_units import (check_llms_units, check_section_consistency,  # noqa: E402
                                   check_filesystem_oracle, derive_nested_versions,
@@ -725,6 +726,32 @@ try:
         print(f"  ⚠ 代码模式机检基线失效（违例已修/文件已改，删掉该条目）：{_s}")
 except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红，不许静默跳过（#79）
     issues.append(gate_unavailable("代码模式机检（code_pattern_gate）", e))
+
+# ---------- 根模块第三方依赖棘轮（gate R1，matrix-tools#372，2026-12-02） ----------
+# 为什么：B2 重依赖嵌套化治了存量没有防复发——任何 PR 给框架仓根 go.mod 加回
+# nacos-sdk/msgpack/otel 类重依赖树，audit 此前不红（hertz 曾以根模块身份背
+# nacos-sdk 全家桶、生产构建图零引用）。**棘轮口径（同 code_pattern_gate）**：
+# scripts/root_dep_baseline.json 登记各仓根 go.mod 当前直接第三方 require
+# 集合（2026-12-02 快照 87 条），新增判 ❌、删除残留只 ⚠；KNOWN_HEAVY 模式
+# （nacos-sdk 等）命中基线 → ⚠ 观察项带跟踪单（kitex#376/hertz#430），燃尽
+# 靠挂账单不靠门禁红。嵌套模块的 go.mod 不扫——重依赖隔离在嵌套正是目的。
+progress("阶段 2.6/7 根模块第三方依赖棘轮（root_dep_gate：根 go.mod 新增第三方即红）")
+try:
+    _rdg = root_dep_gate.run(Path(BASE), list(MODULES))
+    for _u in _rdg.unreadable:
+        issues.append(gate_unavailable("根模块第三方依赖棘轮（root_dep_gate）", RuntimeError(_u)))
+    for _v in _rdg.new:
+        issues.append(_v)
+    if _rdg.heavy_watch:
+        for _w in _rdg.heavy_watch:
+            print(f"  ⚠ 根模块重依赖观察（棘轮已收编，燃尽走挂账单）：{_w}")
+    if _rdg.total:
+        print(f"  · 根依赖棘轮：新增 {len(_rdg.new)} 条（按仓 {dict(sorted(_rdg.by_repo.items()))}）"
+              f"——基线 scripts/root_dep_baseline.json")
+    for _st in _rdg.stale:
+        print(f"  ⚠ 根依赖基线残留（依赖已删，删掉该条目）：{_st}")
+except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红（#79）
+    issues.append(gate_unavailable("根模块第三方依赖棘轮（root_dep_gate）", e))
 
 # ---------- 门面壳同步（data 八壳 ← 源包导出符号） ----------
 # 「源仓新增导出符号时本壳需同步」的跟版税此前靠人记（2026-10-16 曾漏

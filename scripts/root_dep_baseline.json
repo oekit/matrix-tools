@@ -1,0 +1,138 @@
+{
+  "_readme": [
+    "根模块直接第三方 require 棘轮基线（matrix-tools#372，root_dep_gate 消费）。",
+    "键=仓，值=该仓根 go.mod 当前的直接第三方模块路径集合（快照于 2026-12-02）。",
+    "新增不在基线的直接第三方 require = audit ❌（重依赖应拆嵌套模块；确属根定位",
+    "必需则登记本基线并写理由）。依赖删除后残留条目只 ⚠，燃尽即删。",
+    "再生成：python3 -c \"...direct_third_party 快照...\"（见 root_dep_gate.py docstring）。"
+  ],
+  "repos": {
+    "authx": [
+      "github.com/go-playground/validator/v10",
+      "github.com/golang-jwt/jwt/v5"
+    ],
+    "bootstrap": [],
+    "concurrency": [
+      "golang.org/x/time"
+    ],
+    "core": [
+      "gopkg.in/yaml.v3"
+    ],
+    "data": [
+      "github.com/alicebob/miniredis/v2",
+      "github.com/glebarez/sqlite",
+      "github.com/redis/go-redis/v9",
+      "gorm.io/gorm"
+    ],
+    "etcdx": [
+      "go.etcd.io/etcd/api/v3",
+      "go.etcd.io/etcd/client/v3",
+      "go.etcd.io/etcd/server/v3",
+      "google.golang.org/grpc"
+    ],
+    "gormx": [
+      "github.com/glebarez/sqlite",
+      "github.com/go-sql-driver/mysql",
+      "github.com/google/uuid",
+      "gorm.io/driver/mysql",
+      "gorm.io/driver/postgres",
+      "gorm.io/gorm"
+    ],
+    "hertz": [
+      "github.com/bytedance/gopkg",
+      "github.com/cloudwego/hertz",
+      "github.com/hertz-contrib/obs-opentelemetry/tracing",
+      "github.com/hertz-contrib/tracer",
+      "github.com/opentracing/opentracing-go",
+      "github.com/prometheus/client_golang",
+      "github.com/prometheus/client_model",
+      "github.com/vmihailenco/msgpack/v5",
+      "google.golang.org/genproto"
+    ],
+    "httpx": [
+      "github.com/cloudwego/hertz",
+      "github.com/prometheus/client_golang",
+      "go.opentelemetry.io/otel",
+      "go.opentelemetry.io/otel/sdk",
+      "go.opentelemetry.io/otel/trace"
+    ],
+    "k8s": [
+      "k8s.io/api",
+      "k8s.io/apimachinery",
+      "k8s.io/client-go"
+    ],
+    "kitex": [
+      "github.com/bytedance/gopkg",
+      "github.com/cloudwego/gopkg",
+      "github.com/cloudwego/kitex",
+      "github.com/kitex-contrib/monitor-prometheus",
+      "github.com/kitex-contrib/resolver-dns",
+      "github.com/nacos-group/nacos-sdk-go/v2",
+      "github.com/prometheus/client_golang"
+    ],
+    "logx": [],
+    "metrics": [
+      "github.com/prometheus/client_golang"
+    ],
+    "middleware": [
+      "github.com/cloudwego/hertz",
+      "github.com/golang-jwt/jwt/v4",
+      "github.com/hertz-contrib/autotls",
+      "github.com/hertz-contrib/cache",
+      "github.com/hertz-contrib/csrf",
+      "github.com/hertz-contrib/etag",
+      "github.com/hertz-contrib/gzip",
+      "github.com/hertz-contrib/jwt",
+      "github.com/hertz-contrib/keyauth",
+      "github.com/hertz-contrib/lark-hertz",
+      "github.com/hertz-contrib/loadbalance",
+      "github.com/hertz-contrib/opensergo",
+      "github.com/hertz-contrib/pprof",
+      "github.com/hertz-contrib/requestid",
+      "github.com/hertz-contrib/reverseproxy",
+      "github.com/hertz-contrib/sessions",
+      "github.com/larksuite/oapi-sdk-go/v3",
+      "github.com/prometheus/client_golang",
+      "github.com/swaggo/http-swagger",
+      "golang.org/x/crypto",
+      "golang.org/x/time"
+    ],
+    "network": [
+      "github.com/nats-io/nats-server/v2",
+      "github.com/nats-io/nats.go",
+      "golang.org/x/crypto"
+    ],
+    "nns": [],
+    "nns-endpoint": [
+      "github.com/cloudwego/hertz",
+      "github.com/prometheus/client_golang",
+      "google.golang.org/grpc",
+      "google.golang.org/protobuf"
+    ],
+    "oekit": [],
+    "pkg": [],
+    "redisx": [
+      "github.com/alicebob/miniredis/v2",
+      "github.com/redis/go-redis/v9",
+      "golang.org/x/time"
+    ],
+    "registry": [],
+    "timertask": [],
+    "tracing": [
+      "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp",
+      "go.opentelemetry.io/contrib/instrumentation/runtime",
+      "go.opentelemetry.io/contrib/propagators/b3",
+      "go.opentelemetry.io/contrib/propagators/ot",
+      "go.opentelemetry.io/otel",
+      "go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc",
+      "go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp",
+      "go.opentelemetry.io/otel/exporters/otlp/otlptrace",
+      "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc",
+      "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp",
+      "go.opentelemetry.io/otel/sdk",
+      "go.opentelemetry.io/otel/sdk/metric",
+      "go.opentelemetry.io/otel/trace"
+    ],
+    "workflow": []
+  }
+}
