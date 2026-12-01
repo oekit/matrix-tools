@@ -1,7 +1,7 @@
 ---
 name: oekit
 description: >-
-  在 Go 业务代码中使用/重构时选用 oekit 框架包的选型与用法入口（23 独立模块 + 19 嵌套 + 1 BOM 伞仓）。
+  在 Go 业务代码中使用/重构时选用 oekit 框架包的选型与用法入口（23 独立模块 + 23 嵌套 + 1 BOM 伞仓）。
   触发场景：限流/熔断/降载、分布式锁、缓存、日志、配置、出站 HTTP、RPC 服务、定时任务、错误处理、
   SSRF 防护、重试、指标追踪、ID 校验、CRUD、服务启动引导，或不确定该用哪个 oekit 模块/子包时。
   含场景选型表、全矩阵硬红线、pkg 子包速查索引。发版/tag/CHANGELOG 用 oekit-release；
@@ -10,7 +10,7 @@ description: >-
 
 # oekit 包选型与用法入口
 
-> oekit = Open Easy Kit：23 独立模块 + 19 嵌套模块 + 1 BOM 伞仓，依赖自底向上无环。
+> oekit = Open Easy Kit：23 独立模块 + 23 嵌套模块 + 1 BOM 伞仓，依赖自底向上无环。
 > 本 skill 由 `matrix-tools/scripts/gen_skill.py` 渲染——场景表/pkg 速查为手写数据、
 > 红线与模块索引为生成产物；修订请改 gen_skill.py 数据区（或 rules.py / matrix.py），勿手改本文件。
 
