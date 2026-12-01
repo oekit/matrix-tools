@@ -454,7 +454,7 @@ def render(modules: list[dict], version: str, generated_at: str) -> dict[str, st
         "\t// 前缀 = 该模块相对宿主仓根的子路径，与嵌套 tag 前缀同形",
         "\t// （如 observability/tracing/instrumentation/kitexotel/v0.7.7）。",
         "\tVersion string",
-        "\t// Line 是 CHANGELOG 里的原文条目。",
+        "\t// Line 是 CHANGELOG 里的条目原文（超过 500 字符截断并追加 …，#313）。",
         "\tLine string",
         "}",
         "",

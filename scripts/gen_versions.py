@@ -78,6 +78,19 @@ SITE = os.environ.get("MATRIX_SITE", str(Path(BASE) / "oekit.github.io"))
 # `### Changed` 段里的破坏性变更——语义要看人。audit 会把这类「疑似未标注」
 # 打成 ⚠ 提示（不阻塞），不静默吞掉。
 BREAK_WORD_RE = re.compile(r"(?i)breaking|不兼容|破坏性")
+# 否定短语（#330）：「签名不变，零 breaking」一类**明示排除破坏性**的条目，
+# 其正文里的 "breaking" 一词只是否定句式的一部分——先剥掉否定短语再做信号 B
+# 关键词匹配，否则「零 breaking」自己把自己匹配进破坏性索引。剥除只作用于
+# 信号 B：显式 Breaking 段（信号 A）/ 顶格 **BREAKING** 标记（信号 E）/
+# conventional `!` 标记（信号 D）都是作者刻意标注，不受否定短语影响。
+BREAK_NEGATION_RE = re.compile(r"(?i)零\s*breaking|无\s*breaking|非\s*breaking|非破坏[性]?|零破坏[性]?|不构成\s*breaking")
+LINE_CAP = 500
+
+
+def _cap_line(line: str) -> str:
+    """条目文本截断契约（#313）：超过 LINE_CAP 截断并追加 …——下游可从值
+    本身判断是否截断（此前 [:200] 无标记静默截断，注释却声称「原文」）。"""
+    return line if len(line) <= LINE_CAP else line[:LINE_CAP] + "…"
 VERSION_HEAD_RE = re.compile(r"^##\s*\[([^\]]+)\]")
 VERSION_HEAD_PLAIN_RE = re.compile(r"^##\s+(v\d+\.\d+\.\d+)\b")
 SECTION_HEAD_RE = re.compile(r"^###\s*(.*)$")
@@ -631,12 +644,12 @@ def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], lis
                 key = (cur_version, line)
                 if key not in seen:
                     seen.add(key)
-                    items.append({"version": cur_version, "line": line[:200]})
+                    items.append({"version": cur_version, "line": _cap_line(line)})
             elif cur_version and suspect:
                 key = (cur_version, line)
                 if key not in seen_suspect:
                     seen_suspect.add(key)
-                    suspects.append({"version": cur_version, "line": line[:200]})
+                    suspects.append({"version": cur_version, "line": _cap_line(line)})
         buf = []
         keep = False
         suspect = False
@@ -685,7 +698,7 @@ def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], lis
             prefix = bold.group(1) if bold else ""
             keep = (
                 in_break
-                or bool(BREAK_WORD_RE.search(body))
+                or bool(BREAK_WORD_RE.search(BREAK_NEGATION_RE.sub("", body)))
                 or ("提升" in prefix and "模块根" in prefix)
                 # 信号 D：conventional commits 的破坏性标记（`**feat!**` / `**fix!**`）
                 or ("!" in prefix)
@@ -705,7 +718,7 @@ def parse_changelog_breaking(text: str, repo: str = "") -> tuple[list[dict], lis
         # 是不是破坏性，记为疑似供 audit 提示
         if not buf and cur_version and raw_line.strip() and not raw_line.startswith("#") \
                 and SUSPECT_TEXT_RE.search(raw_line):
-            suspects.append({"version": cur_version, "line": re.sub(r"\s+", " ", raw_line.strip())[:200]})
+            suspects.append({"version": cur_version, "line": _cap_line(re.sub(r"\s+", " ", raw_line.strip()))})
         flush()
 
     flush()
