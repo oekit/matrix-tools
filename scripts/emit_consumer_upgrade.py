@@ -15,8 +15,10 @@ align_floors.py / maintenance_check.py 服务的是**矩阵内部**仓之间的�
     python3 scripts/emit_consumer_upgrade.py --go-mod ... --diff   # 只列落差
 
 - 读 go.mod 的 github.com/oekit/* require（根 + 嵌套都认）；
-- 逐模块读远端最新 tag（gh api，事实源；不用 go list -m -versions——
-  它读 proxy 缓存，会报已删 tag，见 verify_dep_floors 的判据来源注记）；
+- 逐模块读远端最新 tag（经 matrix.remote_tags 读 git ls-remote，事实源；
+  不用 go list -m -versions——它读 proxy 缓存，会报已删 tag，见 verify_dep_floors
+  的判据来源注记）；嵌套模块的「最新」复用 matrix.latest_nested_tag（严格正则
+  解析，本脚本不另写一份嵌套 tag 排序——两份实现必然漂移）；
 - 输出**单行可复制**的 go get 命令（含全部需升级模块），tag 存在性由
   远端读取本身保证；
 - exit 0 = 无落差或已给出命令；exit 1 = 远端读取失败（基础设施错误）。
@@ -28,8 +30,8 @@ import re
 import sys
 
 sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
-from matrix import (MODULES, NESTED_MODULES, RemoteReadError, latest_tag, nested_tag_prefix,  # noqa: E402
-                   remote_tags)
+from matrix import (MODULES, NESTED_MODULES, RemoteReadError, latest_nested_tag,  # noqa: E402
+                   latest_tag, nested_tag_prefix, remote_tags)
 
 GO_MOD_RE = re.compile(r"^\s*(github\.com/oekit/\S+)\s+(v\d+\.\d+\.\d+)", re.M)
 
@@ -44,8 +46,18 @@ def parse_go_mod(path):
 
 
 def semver_key(v):
+    """版本号 → 可比较元组。
+
+    嵌套模块的 tag 带前缀（"nacos/v0.3.27"）——必须取最后一段再比：
+    此前直接对带前缀的值做 int() 解析，ValueError 被吞成 (0,0,0) ⇒
+    **全部嵌套 tag 同键** ⇒ 「最新」退化成字典序末位（"nacos/v0.3.9"
+    排在 "nacos/v0.3.27" 之后）⇒ 且与消费方的 v0.3.25 比较为「无落差」
+    ⇒ **嵌套模块被静默漏出 go get 升级命令**——而嵌套模块恰是 breaking
+    变更密集处（registry/nacos、nns/nacos、hertz/health、tracing/gormotel）。
+    """
+    tail = v.rsplit("/", 1)[-1]
     try:
-        return tuple(int(x) for x in v[1:].split("."))
+        return tuple(int(x) for x in tail[1:].split("."))
     except ValueError:
         return (0, 0, 0)
 
@@ -59,15 +71,13 @@ def latest_for_module(module_path, base=None):
         if t:
             return t
         raise RemoteReadError(f"{module_path}: 根模块无 tag")
-    for n in NESTED_MODULES:
-        if n["module"] == module_path:
-            prefix = nested_tag_prefix(module_path)
-            tags = [t for t in remote_tags(n["repo"], base)
-                    if t.startswith(prefix + "/")]
-            if tags:
-                return sorted(tags, key=semver_key)[-1]
-            raise RemoteReadError(f"{module_path}: 嵌套模块无 tag")
-    raise RemoteReadError(f"{module_path}: 不在 MODULES/NESTED_MODULES 注册表里")
+    # 嵌套模块：复用 matrix.py 的严格正则解析器（latest_nested_tag）——
+    # 事实源单一，不在本脚本里另写一份嵌套 tag 排序（两份实现必然漂移；
+    # 本脚本早前那份正是漂移出来的：见 semver_key 的注记）。
+    t = latest_nested_tag(module_path, base=base)
+    if t:
+        return t
+    raise RemoteReadError(f"{module_path}: 嵌套模块无 tag或不在 MODULES/NESTED_MODULES 注册表里")
 
 
 def main():
