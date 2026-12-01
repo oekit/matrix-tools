@@ -107,8 +107,18 @@ def land_pr(d, repo: str, branch: str, commit_msg: str, title: str, body: str,
     r = sh(["gh", "pr", "create", "--repo", f"{ORG}/{repo}", "--head", branch,
             "--title", title, "--body", body], d, check=False)
     if r.returncode != 0:
-        raise SystemExit(f"{repo}: 开 PR 失败：{(r.stderr or r.stdout).strip()[:200]}")
-    url = r.stdout.strip()
+        # **同名分支已有 open PR** ⇒ 不是失败，是「续用既有 PR」（land_pr 的原意：
+        # 分支用 -B 复用，旧 open PR 自动续用）。2026-12-02 实测：hertz 地板对齐
+        # 在主干重构后重跑，gh pr create 报「a pull request for branch ... already
+        # exists」⇒ 旧实现直接 SystemExit ⇒ 失败收尾把本地分支删了、auto-merge
+        # 也没排程 ⇒ 波次断在半路。
+        existing = open_pr(repo, branch)
+        if not existing:
+            raise SystemExit(f"{repo}: 开 PR 失败：{(r.stderr or r.stdout).strip()[:200]}")
+        num, url = existing
+        print(f"  [pr] {repo}: 分支已有 open PR #{num} ⇒ 续用（不新建）")
+    else:
+        url = r.stdout.strip()
     suffix = ""
     if auto_merge:
         import re as _re

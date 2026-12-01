@@ -17,6 +17,7 @@ land_pr 的「工作树不干净 ⇒ 拒绝落 PR」把整个波次卡死。
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -79,15 +80,66 @@ def case_systemexit_cleanup() -> None:
         check(brs == "", f"分支必须被删，实际 {brs!r}")
 
 
+FAKE_GH = """#!/bin/bash
+# 假 gh：复刻「该 head 分支已有 open PR」时 gh pr create 的行为。
+case "$1 $2" in
+  "pr create")
+    echo 'a pull request for branch "docs/x" into branch "main" already exists' >&2
+    exit 1 ;;
+  "pr list")
+    echo "443|https://github.com/oekit/selftest/pull/443" ;;
+  "pr view")
+    echo "CLEAN" ;;
+  "pr merge")
+    echo "auto-merge scheduled" ;;
+  *) exit 0 ;;
+esac
+"""
+
+
+def case_reuse_existing_pr() -> None:
+    """同名分支已有 open PR ⇒ land_pr 必须续用它（并照样排程 auto-merge）。
+
+    2026-12-02 实测：hertz 地板对齐在主干重构后重跑，gh pr create 报「already
+    exists」⇒ 旧实现直接 SystemExit ⇒ 波次断在半路（失败收尾把本地分支删了、
+    auto-merge 也没排程）。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bindir = root / "bin"
+        bindir.mkdir()
+        gh = bindir / "gh"
+        gh.write_text(FAKE_GH, encoding="utf-8")
+        gh.chmod(0o755)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(bindir) + os.pathsep + old_path
+        try:
+            work = make_repo(root)
+
+            def edit():
+                (work / "new.md").write_text("x\n", encoding="utf-8")
+                return ["new.md"]
+
+            url = prkit.land_pr(work, "oekit/selftest", "docs/x", "msg", "title",
+                                "body", edit=edit, auto_merge=True)
+        finally:
+            os.environ["PATH"] = old_path
+        check(url.startswith("https://github.com/oekit/selftest/pull/443"),
+              f"必须续用既有 PR，实际 {url!r}")
+        check("auto-merge" in url,
+              f"续用时必须照样排程 auto-merge，实际 {url!r}")
+
+
 def main() -> None:
     case_systemexit_cleanup()
+    case_reuse_existing_pr()
     if FAILURES:
         print("✗ 自测失败：")
         for f in FAILURES:
             print(f"  - {f}")
         raise SystemExit(1)
     print("✓ prkit 收尾自测通过：edit 失败（SystemExit）后仓库归位 main、"
-          "工作树干净、分支已删、异常原样抛出")
+          "工作树干净、分支已删、异常原样抛出；同名分支已有 open PR 时续用并排程 auto-merge")
 
 
 if __name__ == "__main__":
