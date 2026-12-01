@@ -675,15 +675,29 @@ def apply_sumdb_policy(env: dict[str, str]) -> dict[str, str]:
       设 ``GONOSUMDB=github.com/oekit/*``（只跳过矩阵内路径的 sumdb，
       第三方依赖照常校验——口径最窄）；
     - 已有 GONOSUMDB 但没盖住矩阵路径 ⇒ 追加一段；
-    - 已设 GOSUMDB（如 =off）或 GOPRIVATE（已蕴含跳 sumdb）⇒ 原样尊重，
-      不覆盖（与 git_env 的 setdefault 纪律一致：只补「没设时的默认」）。
+    - **GOSUMDB 指向一个镜像（≠off）⇒ 不算「调用方已自设策略」**：
+      镜像仍会查 sumdb，收录窗口照样命中 ⇒ 必须继续注入矩阵路径豁免。
+      此前实现把「设了 GOSUMDB」一律当「=off」⇒ 设了
+      ``GOSUMDB=sum.golang.google.cn`` 的机器（org 外常见配置）拿不到
+      矩阵豁免 ⇒ 刚发布的版本必然撞收录窗口（2026-12-02 实测：
+      pkg v0.68.0 抬 hertz 地板时 tidy 报
+      ``Get https://sum.golang.google.cn/lookup/github.com/oekit/pkg@v0.68.0:
+      net/http: TLS handshake timeout``）。
+    - 只有 ``GOSUMDB=off``（明确不校验）或 GOPRIVATE / GONOSUMDB
+      **确实盖住 github.com/oekit** ⇒ 原样尊重，不覆盖（与 git_env 的
+      setdefault 纪律一致：只补「没设时的默认」）。
 
     返回传入的 env（就地修改，方便链式书写）。
     """
-    if not any(env.get(k) for k in ("GOSUMDB", "GOPRIVATE", "GONOSUMDB")):
-        env["GONOSUMDB"] = "github.com/oekit/*"
-    elif env.get("GONOSUMDB") and "github.com/oekit/" not in env["GONOSUMDB"]:
-        env["GONOSUMDB"] += ",github.com/oekit/*"
+    matrix_prefix = "github.com/oekit"
+    if (env.get("GOSUMDB") or "").strip().lower() == "off":
+        return env                                  # 明确不校验 ⇒ 尊重
+    if matrix_prefix in (env.get("GONOSUMDB") or ""):
+        return env                                  # 已盖住矩阵路径
+    if matrix_prefix in (env.get("GOPRIVATE") or ""):
+        return env                                  # GOPRIVATE 蕴含跳 sumdb
+    cur = env.get("GONOSUMDB") or ""
+    env["GONOSUMDB"] = (cur + "," if cur else "") + matrix_prefix + "/*"
     return env
 
 

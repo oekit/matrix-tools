@@ -80,9 +80,20 @@ def land_pr(d, repo: str, branch: str, commit_msg: str, title: str, body: str,
     sh(["git", "checkout", "-B", branch], d)
     try:
         files = edit() if edit else []
-    except Exception:
-        # 入口时树是干净的，此刻的脏全是本波次半截产物——丢弃并回 main
+    except BaseException:
+        # 入口时树是干净的，此刻的脏全是本波次半截产物——丢弃并回 main。
+        # ⚠️ 必须捕获 BaseException（含 SystemExit）：edit() 内部的失败收尾
+        # 多用 SystemExit 退出（例：apply_repo 的 tidy 失败），只捕 Exception
+        # 会漏掉它 ⇒ 仓库被留在分支上且工作树脏（2026-12-02 实测：hertz 地板
+        # 对齐 tidy 失败后仓留在 docs/align-floors 且 7 个 go.mod 处于已改未提交态，
+        # 下一轮 land_pr 的「工作树不干净 ⇒ 拒绝落 PR」会把它整个卡住）。
         sh(["git", "reset", "--hard", "HEAD"], d)
+        # reset --hard 不删未跟踪文件 ⇒ edit() 新建的半截产物会留在工作树里
+        # （is_dirty 用 git status --porcelain，未跟踪文件也算脏 ⇒ 下一轮
+        # land_pr 的「工作树不干净 ⇒ 拒绝落 PR」会被它整个卡住）。入口时
+        # is_dirty 已保证树是干净的 ⇒ 此刻的未跟踪文件必是本波次产物 ⇒
+        # clean -fd 安全（不带 -x：ignored 文件不动）。
+        sh(["git", "clean", "-fd"], d)
         sh(["git", "checkout", "main"], d)
         sh(["git", "branch", "-D", branch], d)
         raise

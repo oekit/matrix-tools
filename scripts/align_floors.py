@@ -363,7 +363,8 @@ def re_apply_for_pr(repo: str, base: str) -> list[str]:
 # （.info/.zip 200）但 checksum DB 还没收录 ⇒ lookup 404 / "temporarily
 # unavailable"。这不是网络故障，是「刚发布的版本还没进校验库」。
 SUMDB_WINDOW_RE = re.compile(
-    r"sum\.golang\.org|sumdb|not found: temporarily unavailable", re.I)
+    r"sum\.golang\.org|sum\.golang\.google\.cn|sumdb|not found: temporarily unavailable",
+    re.I)
 TIDY_ATTEMPTS = 3
 TIDY_BACKOFF = (2, 5, 15)   # 秒；sumdb 收录通常分钟级，这里先退避三轮，
                             # 仍失败就把真实原因写进报错（见 run_tidy）。
