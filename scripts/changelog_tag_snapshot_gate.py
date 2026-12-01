@@ -58,6 +58,16 @@ EXIT_OK, EXIT_DRIFT, EXIT_UNAVAILABLE = 0, 1, 2
 HISTORIC_SNAPSHOT_EXEMPT = {
     "logx:hertzlog/v0.1.0",
     "logx:sink/v0.1.0",
+    # 2026-12-01 外部审计批（oekit/oekit#262 治理尾波）：以下 tag 为手动打 tag
+    # （未经 release_train 版本节写入），快照顶部停在上一版——tag 不可删改，
+    # 版本节回填落 main CHANGELOG（#151 先例），快照面按本名单豁免。
+    "registry:v0.11.1",
+    "data:v0.26.0",
+    "httpx:v0.16.1",
+    "nns:v0.13.1",
+    "nns-endpoint:v0.5.5",
+    "hertz:v0.18.1",
+    "kitex:v0.10.5",
     "data:all/v0.1.1",
     # pkg v0.58.0~v0.58.2：2026-11-22 并发发版波先打 tag 后补 CHANGELOG
     # （绕过 release_train 节先行），三 tag 快照均无自身段、不可变；main 已
