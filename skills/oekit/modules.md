@@ -46,7 +46,7 @@
 
 | 模块 | 一句话 | 深入 |
 |---|---|---|
-| [pkg](https://github.com/oekit/pkg) | 微工具集 38 合 1（errors/bloomx/contextx/ctxscope/container/distlock/stringx/slicex/enumx… | `pkg/AGENTS.md` |
+| [pkg](https://github.com/oekit/pkg) | 微工具集 39 合 1（errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex… | `pkg/AGENTS.md` |
 | [concurrency](https://github.com/oekit/concurrency) | 并发与流控原语（async/gopool/group/singleflight/progress/syncx/ratelimit/retry）+ window 滑动窗口… | `concurrency/AGENTS.md` |
 | [logx](https://github.com/oekit/logx) | 统一日志门面（多后端可替换 + caller 归属；Sink 已迁嵌套模块 logx/sink，根包纯 stdlib） | `logx/AGENTS.md` |
 | [core](https://github.com/oekit/core) | 应用基建件——governance 治理 schema、config 配置加载（LoadBootstrap/LoadDotEnv/Get* 系、default/env… | `core/AGENTS.md` |
@@ -75,3 +75,7 @@
 | hertz | `crudh` | 框架无关 CRUD Service 的 hertz HTTP handler 适配（gormx/crud 消费）——gorm… | `go get github.com/oekit/hertz/crudh@latest` |
 | hertz | `validatorh` | hertz 请求校验 handler（底层 authx/validator）——authx 身份层重依赖隔离在此，hertz 框架仓根零身份层依赖（2026-11-29 治理拆分，hertz#401） | `go get github.com/oekit/hertz/validatorh@latest` |
 | hertz | `health/redischeck` | go-redis 健康检查器（Degraded 软依赖口径）——go-redis 重依赖隔离在此，hertz 框架仓根零 Redis 依赖（2026-11-29 治理拆分，hertz#401；包级隔离自 #216… | `go get github.com/oekit/hertz/health/redischeck@latest` |
+| hertz | `render` | 业务 Render 实现（CSV/JSONRPC/MessagePack）——msgpack 序列化重依赖隔离在此，hertz 框架仓根零 msgpack 依赖（2026-12-02 治理拆分，hertz#430） | `go get github.com/oekit/hertz/render@latest` |
+| hertz | `hertzotel` | Hertz server/client 的 OpenTelemetry tracing 接入——obs-opentelemetry OTel SDK 全树重依赖隔离在此，hertz 框架仓根零 OTel SDK… | `go get github.com/oekit/hertz/hertzotel@latest` |
+| hertz | `hertztracer` | Hertz server/client 的 OpenTracing tracing 接入（jaeger/zipkin 老生态）——opentracing-go + hertz-contrib… | `go get github.com/oekit/hertz/hertztracer@latest` |
+| kitex | `nacosgov` | Kitex 治理配置客户端（GovernanceConfig/NewClientSuite/NewServerSuite 全族，retry/rpc_timeout/circuit_breaker… | `go get github.com/oekit/kitex/nacosgov@latest` |

@@ -80,9 +80,20 @@ def land_pr(d, repo: str, branch: str, commit_msg: str, title: str, body: str,
     sh(["git", "checkout", "-B", branch], d)
     try:
         files = edit() if edit else []
-    except Exception:
-        # 入口时树是干净的，此刻的脏全是本波次半截产物——丢弃并回 main
+    except BaseException:
+        # 入口时树是干净的，此刻的脏全是本波次半截产物——丢弃并回 main。
+        # ⚠️ 必须捕获 BaseException（含 SystemExit）：edit() 内部的失败收尾
+        # 多用 SystemExit 退出（例：apply_repo 的 tidy 失败），只捕 Exception
+        # 会漏掉它 ⇒ 仓库被留在分支上且工作树脏（2026-12-02 实测：hertz 地板
+        # 对齐 tidy 失败后仓留在 docs/align-floors 且 7 个 go.mod 处于已改未提交态，
+        # 下一轮 land_pr 的「工作树不干净 ⇒ 拒绝落 PR」会把它整个卡住）。
         sh(["git", "reset", "--hard", "HEAD"], d)
+        # reset --hard 不删未跟踪文件 ⇒ edit() 新建的半截产物会留在工作树里
+        # （is_dirty 用 git status --porcelain，未跟踪文件也算脏 ⇒ 下一轮
+        # land_pr 的「工作树不干净 ⇒ 拒绝落 PR」会被它整个卡住）。入口时
+        # is_dirty 已保证树是干净的 ⇒ 此刻的未跟踪文件必是本波次产物 ⇒
+        # clean -fd 安全（不带 -x：ignored 文件不动）。
+        sh(["git", "clean", "-fd"], d)
         sh(["git", "checkout", "main"], d)
         sh(["git", "branch", "-D", branch], d)
         raise
@@ -96,8 +107,18 @@ def land_pr(d, repo: str, branch: str, commit_msg: str, title: str, body: str,
     r = sh(["gh", "pr", "create", "--repo", f"{ORG}/{repo}", "--head", branch,
             "--title", title, "--body", body], d, check=False)
     if r.returncode != 0:
-        raise SystemExit(f"{repo}: 开 PR 失败：{(r.stderr or r.stdout).strip()[:200]}")
-    url = r.stdout.strip()
+        # **同名分支已有 open PR** ⇒ 不是失败，是「续用既有 PR」（land_pr 的原意：
+        # 分支用 -B 复用，旧 open PR 自动续用）。2026-12-02 实测：hertz 地板对齐
+        # 在主干重构后重跑，gh pr create 报「a pull request for branch ... already
+        # exists」⇒ 旧实现直接 SystemExit ⇒ 失败收尾把本地分支删了、auto-merge
+        # 也没排程 ⇒ 波次断在半路。
+        existing = open_pr(repo, branch)
+        if not existing:
+            raise SystemExit(f"{repo}: 开 PR 失败：{(r.stderr or r.stdout).strip()[:200]}")
+        num, url = existing
+        print(f"  [pr] {repo}: 分支已有 open PR #{num} ⇒ 续用（不新建）")
+    else:
+        url = r.stdout.strip()
     suffix = ""
     if auto_merge:
         import re as _re

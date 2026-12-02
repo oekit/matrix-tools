@@ -33,6 +33,7 @@ import subpkg_claims  # noqa: E402  子包口径的提取层（与 DESC 子包�
 import gen_matrix_go  # noqa: E402  （只用它的退出码契约 EXIT_* / classify_check）
 import dep_gate  # noqa: E402  （分层无环门禁，2026-11-27 P1；只用 classify 契约）
 import code_pattern_gate  # noqa: E402  （代码模式机检 gate B1：Close/_ = /go func/裸 Option）
+import root_dep_gate  # noqa: E402  （根模块第三方依赖棘轮 gate：重依赖长回根 go.mod 即红，matrix-tools#372）
 from install_lines import check_readme_install_lines, nested_units_of  # noqa: E402
 from verify_release_units import (check_llms_units, check_section_consistency,  # noqa: E402
                                   check_filesystem_oracle, derive_nested_versions,
@@ -369,7 +370,7 @@ def _oracle_markers(text: str) -> list[tuple[str, str, str]]:
 
 def check_breaking_oracle():
     """独立 oracle：CHANGELOG 原文里的破坏性标记，必须在 breakingIndex 里被覆盖。"""
-    from gen_versions import breaking_index  # noqa: 延迟导入
+    from gen_versions import breaking_exemptions, breaking_index  # noqa: 延迟导入
 
     all_suspect: list[str] = []
     for repo in MODULES:
@@ -383,6 +384,38 @@ def check_breaking_oracle():
             items = breaking_index(repo)
         except FileNotFoundError:
             continue
+        # 数据质量门的**同源豁免**（oekit#330/#331/#332/#342/#343）：生成器有
+        # 明确排除判据而不入 breakingIndex 的条目（自述零破坏 / 版本未打 tag /
+        # 嵌套首发版 / 自述归属他单元 / 根模块条目镜像进嵌套段），oracle 不再
+        # 要求覆盖——否则每条「零 breaking」都会被本 oracle 当「矩阵漏收」
+        # 永远判红。判据**单源**在 gen_versions._breaking_scan（breaking_
+        # exemptions 返回剔除明细），本函数不复刻第二份判据：#292 的教训是
+        # 「同一判据三处各写一份」必然漂移。oracle 仍独立负责**反向**：
+        # 原文有破坏性标记而矩阵没说。
+        exemptions = []
+        try:
+            exemptions = breaking_exemptions(repo)
+        except FileNotFoundError:
+            pass
+        ex_norm = [(e.get("version", ""), _oracle_norm(e.get("line", ""))[:80])
+                   for e in exemptions]
+
+        def _exempted(ver: str, k: str) -> bool:
+            for ev, en in ex_norm:
+                if not en:
+                    continue
+                # 文本重叠 + 版本对得上（同文本条目可能同时存在「根模块保留版」
+                # 与「嵌套镜像剔除版」，如 logx BaseLogger.Level——只豁免后者）
+                if not (en[:60] in k or k in en):
+                    continue
+                ev0 = ev.split(" + ")[0]
+                # 版本对齐：豁免侧带嵌套前缀（redis/v0.2.23），oracle 读嵌套
+                # 自身 CHANGELOG 时不带（v0.2.23）——后缀段比对补齐方向（#378）
+                if (ev0 == ver or ev0 in (ver or "")
+                        or (ver and ev0.endswith("/" + ver))):
+                    return True
+            return False
+
         keys = [_oracle_norm(it.get("line", "")) for it in items]
         vers = [it.get("version", "") for it in items]
         sources = [(root / "CHANGELOG.md", "")]
@@ -415,6 +448,8 @@ def check_breaking_oracle():
                     continue
                 k = val[:60]
                 if not k:
+                    continue
+                if _exempted(ver, k):
                     continue
                 if not any(k in kk or kk[:60] in k for kk in keys if kk):
                     check(False, f"{repo}: CHANGELOG 有破坏性标记但 breakingIndex 未覆盖"
@@ -725,6 +760,32 @@ try:
         print(f"  ⚠ 代码模式机检基线失效（违例已修/文件已改，删掉该条目）：{_s}")
 except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红，不许静默跳过（#79）
     issues.append(gate_unavailable("代码模式机检（code_pattern_gate）", e))
+
+# ---------- 根模块第三方依赖棘轮（gate R1，matrix-tools#372，2026-12-02） ----------
+# 为什么：B2 重依赖嵌套化治了存量没有防复发——任何 PR 给框架仓根 go.mod 加回
+# nacos-sdk/msgpack/otel 类重依赖树，audit 此前不红（hertz 曾以根模块身份背
+# nacos-sdk 全家桶、生产构建图零引用）。**棘轮口径（同 code_pattern_gate）**：
+# scripts/root_dep_baseline.json 登记各仓根 go.mod 当前直接第三方 require
+# 集合（2026-12-02 快照 87 条），新增判 ❌、删除残留只 ⚠；KNOWN_HEAVY 模式
+# （nacos-sdk 等）命中基线 → ⚠ 观察项带跟踪单（kitex#376/hertz#430），燃尽
+# 靠挂账单不靠门禁红。嵌套模块的 go.mod 不扫——重依赖隔离在嵌套正是目的。
+progress("阶段 2.6/7 根模块第三方依赖棘轮（root_dep_gate：根 go.mod 新增第三方即红）")
+try:
+    _rdg = root_dep_gate.run(Path(BASE), list(MODULES))
+    for _u in _rdg.unreadable:
+        issues.append(gate_unavailable("根模块第三方依赖棘轮（root_dep_gate）", RuntimeError(_u)))
+    for _v in _rdg.new:
+        issues.append(_v)
+    if _rdg.heavy_watch:
+        for _w in _rdg.heavy_watch:
+            print(f"  ⚠ 根模块重依赖观察（棘轮已收编，燃尽走挂账单）：{_w}")
+    if _rdg.total:
+        print(f"  · 根依赖棘轮：新增 {len(_rdg.new)} 条（按仓 {dict(sorted(_rdg.by_repo.items()))}）"
+              f"——基线 scripts/root_dep_baseline.json")
+    for _st in _rdg.stale:
+        print(f"  ⚠ 根依赖基线残留（依赖已删，删掉该条目）：{_st}")
+except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红（#79）
+    issues.append(gate_unavailable("根模块第三方依赖棘轮（root_dep_gate）", e))
 
 # ---------- 门面壳同步（data 八壳 ← 源包导出符号） ----------
 # 「源仓新增导出符号时本壳需同步」的跟版税此前靠人记（2026-10-16 曾漏
@@ -1119,7 +1180,14 @@ def parse_semver(v: str):
 
 
 def check_nested_module_floors():
-    """嵌套模块 go.mod require 其父模块时，地板不得落后父模块最新 tag。"""
+    """嵌套模块 go.mod require 其父模块时，地板不得落后父模块最新 tag。
+
+    ★ 裁决 2（2026-12-02 第七轮架构横切审计 Lane5）**保持 ❌ 不降级**：与
+    「消费方地板 vs 生产方最新」（已降 ⚠ 趋势行）性质不同——子→父地板是
+    **同 train 发版正确性**要求：父仓发新版时，同 train 的嵌套模块必须同步抬
+    父地板（release_train.py 同 train 升版），否则已发布的嵌套模块与父仓最新
+    版本的组合从未被一起验证过。这是真实的组合兼容线，不是 pull-based 稳态。
+    """
     for repo in MODULES:
         root = repo_dir(repo, BASE)
         for gomod in sorted(root.glob("**/go.mod")):
@@ -1161,6 +1229,20 @@ check_nested_module_floors()
 # 合并成一个正则会让「最新」的定义自相矛盾。
 # 版本段接受伪版本（#306）：指向未发布 commit 的依赖行此前对地板门禁隐身，
 # 「v0.14.3-0.20261111201459-c0f8a3febb68」这类行被当成不存在——假绿。
+#
+# ★ **裁决 2（2026-12-02 第七轮架构横切审计 Lane5）：「落后远端最新」从 ❌ 漂移
+# 降级为 ⚠ 趋势报告行**（不进退出码、不进 PR 门禁）。这两类判据（根模块形态 +
+# 别仓嵌套形态）比的都是「消费方地板 vs 生产方远端最新 tag」——地板的语义是
+# **声明最低兼容线**，落后最新是 pull-based 发版模型的**正常稳态**（谁消费新
+# API 谁升级）；底层仓 1-7 tag/天的速率下按漂移判红 = PR 门禁常态红（Lane5
+# 实测每次底层发版后常态红 16 处，狼来了效应）。**发版时刻的强判据**已由
+# release_train 检查面 G（check_requires_latest）执行：每个 tag 的 require 在
+# 打 tag 那一刻不落后——同一条 require 发版时刻合法、巡检时刻红，是判据时点
+# 与强判据的错位，不是缺陷。⇒ 落后清单进 _floor_trend_lines（报告区 ⚠ 趋势行），
+# 追平动作归维护轮（align_floors.py --plan）。
+# **嵌套模块对父模块**（check_nested_module_floors）保持 ❌：那是真实的组合
+# 兼容线（同 train 发版正确性），性质不同，见其 docstring。
+_floor_trend_lines: list[str] = []   # ⚠ 趋势行缓冲（报告区打印，不进 issues）
 _FLOOR_REQ_RE = re.compile(
     r"^(?:\t|require )(github\.com/oekit/([a-z0-9-]+)) "
     r"(v\d+\.\d+\.\d+(?:-0\.\d{14}-[0-9a-f]{12}|-\d{14}-[0-9a-f]{12})?)( // indirect)?$",
@@ -1181,8 +1263,8 @@ def scan_repo_floors(repo: str, root, latest_of) -> list[str]:
     由调用方注入 ⇒ 自测能用假仓 + 假 tag 表驱动，不需要真网络。
 
     为什么覆盖**仓内每个 go.mod**（根 + 嵌套模块）：嵌套模块对**别的**根模块的
-    地板（如 bootstrap/nacos → concurrency）同样是漂移，且嵌套模块自己发版
-    不会自动带起它对别仓的根模块地板。
+    地板（如 bootstrap/nacos → concurrency）同样是落后事实（裁决 2 后以 ⚠
+    趋势行呈现），且嵌套模块自己发版不会自动带起它对别仓的根模块地板。
     """
     known = set(MODULES)
     out: list[str] = []
@@ -1339,9 +1421,9 @@ def _origin_main_tree(repo: str, root: Path) -> Path | None:
 
 
 def check_repo_go_mod_floors():
-    """各仓 go.mod 里 `github.com/oekit/*` 的地板，不得落后于该模块的远端最新 tag。
+    """各仓 go.mod 里 `github.com/oekit/*` 对**根模块**的地板 vs 该模块远端最新 tag。
 
-    为什么要有这道门禁（oekit/oekit#102，2026-11-01 提出 / 2026-11-02 落地）：
+    为什么要有这道扫描（oekit/oekit#102，2026-11-01 提出 / 2026-11-02 落地）：
     此前**各仓自身的 go.mod 地板没有任何自动判据**——阶段 6 只核对 **BOM 快照**
     的新鲜度 ⇒ 2026-11-01 pkg v0.31.1 发布后，**18 处地板漂移**（跨 13 个仓）
     只能靠人翻出来，issue 提了才有人动。
@@ -1351,9 +1433,25 @@ def check_repo_go_mod_floors():
     红」；tag = **远端最新 tag**。两边都是远端事实，版本**按数字**比
     （字符串排序会把 `v0.3.0` 排在 `v0.31.0` 之后）。
 
-    ⚠️ **判据独立于 align_floors.py**（那是整改工具，不是判据）：两者若共享
-    同一套解析逻辑，解析漏收时两边一起漏 ⇒ 门禁全绿、而矩阵实际有漂移
-    （与「门禁不得与被检对象共享判断逻辑」同族）。这里自己解析。
+    ★ **裁决 2（2026-12-02 第七轮架构横切审计 Lane5）：「落后最新」从 ❌ 漂移
+    降级为 ⚠ 趋势报告行**（不进退出码、不进 PR 门禁）。裁决理由：
+      · 地板语义 = **声明最低兼容线**，落后最新是 pull-based 发版模型的**正常
+        稳态**——谁消费新 API 谁升级，下游不欠「每个新 tag 都跟」的义务；
+      · 底层仓 1-7 tag/天的发版速率下，按漂移判红 = 每次底层发版后 audit
+        常态红 16 处，PR 门禁踩在常态红上（狼来了效应）；
+      · 同一条 require **发版时刻合法、巡检时刻红**——发版时刻的强判据已在
+        release_train 检查面 G（check_requires_latest）执行（打 tag 的模块其
+        require 必须是最新，train 内前瞻引用除外），巡检判据与它语义相撞的
+        根因是时点错位，不是下游欠账。
+    ⇒ 落后清单进 _floor_trend_lines（报告区 ⚠ 趋势行），追平动作归维护轮
+    （align_floors.py --plan 主动追平）。
+    **未核对仍判红**（origin/main 读不到）：判不了 ≠ 通过（#79），与趋势降级
+    无关——「判不了」不是「稳态」。
+    ⚠️ 判据本体（scan_repo_floors）仍**独立于 align_floors.py**（那是整改工具，
+    不是判据）：解析逻辑不共享，漏收时判据不会跟着瞎。
+
+    ⚠️ **嵌套模块对父模块**的地板**不在本降级范围**（check_nested_module_floors
+    保持 ❌）：那是同 train 发版正确性 = 真实的组合兼容线。
     """
     def latest_of(dep: str) -> str | None:
         return remote_latest(dep)
@@ -1368,8 +1466,10 @@ def check_repo_go_mod_floors():
                          f"先修网络/凭证（或 git fetch origin main）再跑，"
                          f"不要据此抬地板")
             continue
-        for msg in scan_repo_floors(repo, root, latest_of):
-            check(False, f"{msg}（跑 align_floors.py --plan 抬升）")
+        # ★ 裁决 2（Lane5）：落后清单进 ⚠ 趋势行缓冲（报告区打印），**不进
+        # issues/退出码**——「落后最新」是 pull-based 正常稳态不是漂移（裁决
+        # 理由见本函数 docstring）；检测力不变（scan_repo_floors 仍逐条判出）。
+        _floor_trend_lines.extend(scan_repo_floors(repo, root, latest_of))
 
 
 check_repo_go_mod_floors()
@@ -1442,6 +1542,14 @@ def check_nested_floors_of_other_repo():
 
     ⚠️ **判据独立于 align_floors.py**：这里自己解析 require 行、自己按前缀
     过滤远端 tag、自己按数字比版本 ⇒ 三处逻辑都不与被检对象共享。
+
+    ★ **裁决 2（2026-12-02 第七轮架构横切审计 Lane5）：降级为 ⚠ 趋势报告行**
+    （不进退出码、不进 PR 门禁）。本判据与根模块形态（check_repo_go_mod_floors）
+    同批降级：它比的同样是「消费方地板 vs 生产方远端最新 tag」，落后最新是
+    pull-based 发版模型的正常稳态，发版时刻强判据已在 release_train G 档执行
+    （完整裁决理由见 check_repo_go_mod_floors docstring）。检测力不变
+    （scan_repo_nested_floors 仍逐条判出），只是产出从 ❌ 改为趋势行。
+    **嵌套模块对父模块**（check_nested_module_floors）保持 ❌，别混淆。
     """
     prefixes = _nested_tag_prefixes()
     if not prefixes:
@@ -1475,8 +1583,10 @@ def check_nested_floors_of_other_repo():
         root = _origin_main_tree(repo, repo_dir(repo, BASE))
         if root is None:
             continue
-        for msg in scan_repo_nested_floors(repo, root, latest_nested_of):
-            check(False, f"{msg}（跑 align_floors.py --plan 抬升）")
+        # ★ 裁决 2（Lane5）：对别仓嵌套模块的地板同样是「消费方 vs 生产方最新」
+        # 形态 ⇒ 与根模块形态同批降级 ⚠ 趋势行（**不进 issues/退出码**），
+        # 检测力不变；裁决理由见 check_repo_go_mod_floors docstring。
+        _floor_trend_lines.extend(scan_repo_nested_floors(repo, root, latest_nested_of))
 
 check_nested_floors_of_other_repo()
 
@@ -1487,17 +1597,37 @@ check_nested_floors_of_other_repo()
 # data/redisx/timertask/httpx 的 require 停在 v0.31.0、middleware v0.32.0）。
 # 两道判据：
 #   1) 矩阵内：各模块仓**每个** go.mod 的 oekit require ≥ BOM 地板；
-#   2) 消费矩阵（oagentkit）：各仓 go.mod 的 oekit require ≥ BOM 地板
-#      （读远端 raw go.mod——不为此克隆 14 个仓；404 = 无 go.mod，跳过）。
-# 与既有地板门禁的分工：既有三道比「远端最新 tag」（每次发版都会红一次，
-# 提示跟上），本门禁比「BOM 快照地板」——BOM 是发布列车对齐的**兼容下限**，
-# 低于它 = 消费方按 BOM 组合时拿到该模块从未测过的依赖组合。
+#   2) 跨 org 消费方（清单见下）：各仓 go.mod 的 oekit require ≥ BOM 地板
+#      （读远端 raw go.mod——不为此克隆消费方仓；404 = 无 go.mod，跳过）。
+# 与既有地板判据的分工：既有两道比「远端最新 tag」（裁决 2 后为 ⚠ 趋势行），
+# 本门禁比「BOM 快照地板」（❌ 强判据，矩阵内侧）——BOM 是发布列车对齐的
+# **兼容下限**，低于它 = 消费方按 BOM 组合时拿到该模块从未测过的依赖组合。
 
-# 2026-11-08 gh repo list oagentkit 快照（非归档 Go 仓）；oagentkit 新增仓后更新此清单
-OAGENTKIT_REPOS = [
-    "agent", "agentkit", "guardx", "llm", "mcpkit", "obs", "promptx",
-    "queue", "rag", "runtime", "skillkit", "textx", "toolgate", "tools",
-]
+# ---------- 跨 org 消费方清单（裁决 4，2026-12-02 第七轮架构横切审计 Lane5） ----------
+# 旧写法：硬编码 2026-11-08 `gh repo list oagentkit` 快照（14 仓，含**已退役**的
+# agentkit），且 yi-nology org 整片在视野外（goagent-kernel 单仓 287 处 oekit
+# import）。现在改读 scripts/cross_org_consumers.json——与 reverse_floors
+# （#267 反向依赖核查）**同一份清单**：一份清单服务两个门禁，登记一次两面生效；
+# 新消费方的发现与清单过期维护走 reverse_floors --discover / 其清单卫生提示。
+CONSUMERS_JSON = Path(__file__).resolve().parent / "cross_org_consumers.json"
+
+
+def load_consumer_orgs(path: Path | None = None) -> dict[str, list[str]]:
+    """读跨 org 消费方清单 {org: [repo, ...]}；读不到/形状不对 ⇒ 抛错（调用方判红）。
+
+    ⚠️ 与 reverse_floors.load_consumers 读**同一份文件**但刻意各写各的解析：
+    本文件的纪律是判据不与其它工具共享判断逻辑（_nested_tag_prefixes 同款）——
+    共享的只有**数据**（清单本身），形状校验各自独立兜底，一边的解析坏了
+    另一边不至于陪葬。
+    """
+    p = path or CONSUMERS_JSON
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or not data
+            or not all(isinstance(k, str) and isinstance(v, list) and v
+                       and all(isinstance(r, str) and r for r in v)
+                       for k, v in data.items())):
+        raise ValueError(f"消费方清单形状不对（应为非空 {{org: [非空 repo 列表]}}）：{p}")
+    return data
 
 
 def parse_bom_floors(gomod_text: str) -> dict[str, str]:
@@ -1569,7 +1699,7 @@ def _fetch_raw_gomod(org: str, repo: str) -> str | None:
 
 
 def check_bom_floor_gate():
-    """矩阵内 + oagentkit 消费方的 oekit require ≥ BOM 地板。"""
+    """矩阵内 + 跨 org 消费方的 oekit require ≥ BOM 地板。"""
     bom = Path(BASE) / "oekit" / "go.mod"
     try:
         floors = parse_bom_floors(bom.read_text())
@@ -1579,6 +1709,11 @@ def check_bom_floor_gate():
     if not floors:
         check(False, "BOM 地板门禁不可用：oekit/oekit go.mod 解析出 0 条地板——地板形同虚设")
         return
+    try:
+        consumer_orgs = load_consumer_orgs()
+    except Exception as e:  # noqa: BLE001 —— 清单读不到 ⇒ 该面判红（判不了 ≠ 通过，#79）
+        check(False, gate_unavailable("跨 org 消费方清单（cross_org_consumers.json）", e))
+        consumer_orgs = {}    # 矩阵内侧判据不受牵连，照跑
     for repo in MODULES:
         try:
             root = repo_dir(repo, BASE)
@@ -1589,23 +1724,25 @@ def check_bom_floor_gate():
                  if ".git" not in g.parts and "vendor" not in g.parts}
         for msg in scan_bom_floor_violations(floors, texts):
             check(False, f"{repo}/{msg}（跑 align_floors.py --plan 抬升）")
-    for repo in OAGENTKIT_REPOS:
-        try:
-            text = _fetch_raw_gomod("oagentkit", repo)
-        except _RawGoModUnavailable as e:
-            check(False, gate_unavailable(f"oagentkit/{repo} go.mod", e))
-            continue
-        if text is None:
-            continue          # 文档/站点仓，无 go.mod
-        for msg in scan_bom_floor_violations(floors, {repo: text}):
-            # ⚠ 可见不阻塞（与 reverse_floors #267 裁决同口径）：追平动作在
-            # 对侧 org（bump_dep_floors），❌ 会把本侧 CI 钉死在对侧行动上——
-            # 本函数此前对 oagentkit 消费方判红，与阶段 1 reverse_floors 的
-            # ⚠ 口径矛盾（2026-11-29 治理发版波实测：BOM 抬地板后 oagentkit
-            # 尚未追平 ⇒ 本侧 matrix-tools 全部 PR 被钉死）。矩阵内仓（上面
-            # 的 MODULES 循环）保持 ❌ 严格——本地 align_floors 即可清。
-            print(f"⚠ oagentkit/{msg}（oagentkit 侧跑 bump_dep_floors 追平；"
-                  f"可见不阻塞——对侧义务不钉本侧 CI）")
+    for org, repos in sorted(consumer_orgs.items()):
+        for repo in repos:
+            try:
+                text = _fetch_raw_gomod(org, repo)
+            except _RawGoModUnavailable as e:
+                check(False, gate_unavailable(f"{org}/{repo} go.mod", e))
+                continue
+            if text is None:
+                continue          # 无 go.mod（文档/站点仓）。私有仓匿名 raw 404 同形态
+                                  # ——可见性由 reverse_floors 的认证读法兜底（阶段 1），
+                                  # 本门禁不重复报「未核对」。
+            for msg in scan_bom_floor_violations(floors, {f"{org}/{repo}": text}):
+                # ⚠ 可见不阻塞（与 reverse_floors #267 裁决同口径）：追平动作在
+                # 对侧 org（各自的 bump_dep_floors/等价工具），❌ 会把本侧 CI
+                # 钉死在对侧行动上——2026-11-29 治理发版波实测：BOM 抬地板后
+                # oagentkit 尚未追平 ⇒ 本侧 matrix-tools 全部 PR 被钉死。矩阵内
+                # 仓（上面的 MODULES 循环）保持 ❌ 严格——本地 align_floors 即可清。
+                print(f"⚠ {msg}（对侧 org 用自己的地板追平工具跟进；"
+                      f"可见不阻塞——对侧义务不钉本侧 CI）")
 
 
 check_bom_floor_gate()
@@ -1788,6 +1925,16 @@ if _reverse_floor_err:
     print(f"⚠ {_reverse_floor_err}")
 for _rf in _reverse_floor_lines:
     print(f"⚠ {_rf}")
+# 地板趋势行（裁决 2，2026-12-02 第七轮架构横切审计 Lane5）：「落后远端最新」
+# 是 pull-based 发版模型的正常稳态，⚠ 可见不阻塞——这份清单是维护轮
+# （align_floors.py --plan）的工作清单，不是漂移清单，不进退出码/PR 门禁。
+if _floor_trend_lines:
+    print(f"地板趋势（落后远端最新，⚠ 不进退出码/PR 门禁——Lane5 裁决 2："
+          f"地板=声明最低兼容线，落后最新是 pull-based 正常稳态；发版时刻强判据"
+          f"已在 release_train G 档执行）：{len(_floor_trend_lines)} 处"
+          f"（维护轮跑 align_floors.py --plan 可主动追平）")
+    for _ft in _floor_trend_lines:
+        print(f"  ⚠ {_ft}")
 # 进度指标换轨（#344，2026-11-27 演进评审 P4）：战报的尺子 = 场景覆盖 + 承诺
 # 门禁（以自测数代理——每道 selftest 守一个判据），不是模块数。模块数仍是事实面
 # （README badge / 矩阵表照旧），但从此不自证「进步」。

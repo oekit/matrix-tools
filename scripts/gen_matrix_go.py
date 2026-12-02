@@ -25,6 +25,12 @@ clone 陈旧）。数据模块 `data/all` 已废弃 retract，跳过。
   python3 scripts/gen_matrix_go.py                    # 生成（Version 沿用现有文件，无则 v0.1.0）
   python3 scripts/gen_matrix_go.py --version v0.1.0   # 指定本快照版本
   python3 scripts/gen_matrix_go.py --check            # 门禁：重新生成并比对（audit 调用）
+
+--check 额外校验（裁决 1a，2026-12-02 第七轮架构横切审计 Lane5）：matrix.go 的
+Version 常量必须等于 BOM 仓（oekit）**远端最新 tag**——旧漏洞：--check 的
+Version 取 existing_const 沿用旧值，数据面对上了、Version 面没人管（实测
+v0.7.31/32/33 三个 tag 的 matrix.go 都停在 v0.7.30，无门禁抓）。生成路径的
+--version 行为不变；tag 读不到 ⇒ 退出码 2（判不了 ≠ 通过，#79）。
 """
 from __future__ import annotations
 
@@ -390,6 +396,17 @@ def next_version() -> str:
     return f"v{major}.{minor}.{patch + 1}"
 
 
+def bom_latest_tag() -> str | None:
+    """BOM 仓（oekit）**远端**最新根 tag——Version 常量的对表锚（裁决 1a）。
+
+    口径与 collect() 同源（gen_versions._remote_tags：**远端**事实、降序、
+    读不到抛 RemoteReadError——判不了 ≠ 通过，#79）；oekit 仓无嵌套模块，
+    全部 tag 都是根形态（无 `/`）。tag 缓存已由 collect() 开启 ⇒ 同进程只读一次。
+    """
+    tags = _remote_tags(ORG)
+    return next((t for t in tags if "/" not in t), None)
+
+
 def _go_str(s: str) -> str:
     """Python 字符串 → Go 字符串字面量（含引号/反斜杠/控制字符的转义）。
 
@@ -454,7 +471,10 @@ def render(modules: list[dict], version: str, generated_at: str) -> dict[str, st
         "\t// 前缀 = 该模块相对宿主仓根的子路径，与嵌套 tag 前缀同形",
         "\t// （如 observability/tracing/instrumentation/kitexotel/v0.7.7）。",
         "\tVersion string",
-        "\t// Line 是 CHANGELOG 里的原文条目。",
+        "\t// Line 是该条目在源仓 CHANGELOG.md 里的原文，超长截断：最多 200 字符，",
+        "\t// 截断发生时以「…」收尾（生成口径见 matrix-tools/scripts/gen_versions.py",
+        "\t// 的 _truncate_line，oekit#313）。完整原文以各仓 CHANGELOG.md 为准",
+        "\t// （https://github.com/oekit/<repo>/blob/main/CHANGELOG.md）。",
         "\tLine string",
         "}",
         "",
@@ -663,6 +683,22 @@ def main() -> int:
                   f"{' ……' if len(unchecked) > 6 else ''}")
             print("   先修网络/凭证，或用 OEKIT_GO_PROXY 指定可达的镜像后重跑。")
             return EXIT_UNREADABLE
+        # ★ 裁决 1a（2026-12-02 第七轮架构横切审计 Lane5）：Version 常量必须等于
+        #   BOM 仓最新 tag。旧漏洞：--check 的 version 取 existing_const（沿用旧
+        #   文件的值）⇒ 重生成比对时 Version 行永远与自己相等，数据面对上了、
+        #   Version 面**无人核对**——实测 v0.7.31/32/33 三个 tag 的 matrix.go 都
+        #   停在 v0.7.30，无门禁抓。生成路径的 --version 行为不变（显式指定优先，
+        #   缺省仍沿用现有文件）。
+        try:
+            latest = bom_latest_tag()
+        except RemoteReadError as e:
+            print(f"读不到 BOM 仓远端 tag ⇒ Version 常量核对**未完成**"
+                  f"（判不了 ≠ 通过，#79）：{e}", file=sys.stderr)
+            return EXIT_UNREADABLE
+        if latest and version != latest:
+            print(f"❌ matrix.go 的 Version 常量 {version} ≠ BOM 仓最新 tag {latest}"
+                  f"（打 tag 前跑 gen_matrix_go.py --version {latest} 更新产物）")
+            return EXIT_STALE
         if changed:
             print(f"❌ oekit BOM 陈旧（跑 gen_matrix_go.py 重生成并打新 tag）：{', '.join(changed)}")
             return 1

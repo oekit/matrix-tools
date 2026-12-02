@@ -19,6 +19,11 @@
    复核读不到时**必须退出码 2**（「未核对」≠「一致」，不许 ⚠ 完照样 exit 0）；
    事实源可被 OEKIT_GO_PROXY / GOPROXY 覆盖、官方源读不到回退 goproxy.cn。
 
+5. **裁决 1a：--check 校验 Version 常量 == BOM 仓最新 tag**（Lane5，2026-12-02）：
+   旧 --check 的 Version 取 existing_const 沿用旧值 ⇒ Version 面**无人核对**
+   （战报实锤：v0.7.31/32/33 三个 tag 的 matrix.go 都停在 v0.7.30）。落后 ⇒
+   EXIT_STALE；tag 读不到 ⇒ EXIT_UNREADABLE；生成路径 --version 行为不变。
+
 **变异自证（--mutate）**：把实现**改回旧写法**（源码级替换 → 临时目录里
 加载变异体）⇒ 对应用例必须**精确转红**。
 
@@ -411,6 +416,20 @@ def case_C3_breaking_api_present(gmg=gen_matrix_go) -> None:
             "matrix.go 必须零 import（机读快照，不许引入依赖）")
 
 
+def case_H1_line_comment_documents_truncation(gmg=gen_matrix_go) -> None:
+    """**#313**：Breaking.Line 的公开注释必须如实描述截断口径（最多 200 字符、
+    截断以「…」收尾）并指明完整原文出处（各仓 CHANGELOG）——不许再声称
+    「Line 是 CHANGELOG 里的原文条目」而值实际是截断文本。"""
+    src = gmg.render(_fixture_modules(), "v0.2.0", "2026-01-01T00:00:00Z")["matrix.go"]
+    ok_old_gone = "Line 是 CHANGELOG 里的原文条目。" not in src
+    m = src[src.index("type Breaking struct"):src.index("type Module struct")]
+    ok_trunc = "200" in m and "…" in m and "截断" in m
+    ok_source = "CHANGELOG.md" in m and "github.com/oekit/" in m
+    _record("H1", ok_old_gone and ok_trunc and ok_source,
+            f"Line 注释必须写明截断口径与原文出处：old_gone={ok_old_gone} "
+            f"trunc={ok_trunc} source={ok_source} 注释段={m[:200]!r}")
+
+
 CONSUMER_MAIN = textwrap.dedent("""
     package main
 
@@ -591,6 +610,75 @@ def case_G3_missing_tag_yields_no_verdict(gmg=gen_matrix_go) -> None:
                 f"{ok_missing}/{ok_ghost}/{ok_real}")
 
 
+# ── 裁决 1a：--check 校验「Version 常量 == BOM 仓最新 tag」（Lane5，2026-12-02）──
+def _check_main_with_fixture(gmg, version_in_file: str, latest_tag) -> tuple[int, str]:
+    """--check 全流程夹具：产物落临时目录、collect/proxy/tag 源全注入（不联网）。
+
+    `latest_tag` 为注入的 BOM 仓（oekit）最新 tag；传 "raise" 模拟远端读不到。
+    返回 (退出码, stdout+stderr)。夹具形态 = #1a 战报的实锤：三个新 tag 发了、
+    matrix.go 的 Version 常量停在旧值，旧 --check 对此**无门禁**。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        bom = Path(td) / "oekit"
+        bom.mkdir()
+        files = gmg.render(_fixture_modules(), version_in_file, "2026-12-02T00:00:00Z")
+        files["matrix.go"] = gmg.gofmt_text(files["matrix.go"])
+        for name, content in files.items():
+            (bom / name).write_text(content, encoding="utf-8")
+        saved = (gmg.OEKIT_DIR, gmg.collect, gmg.proxy_go_directive,
+                 gmg.bom_latest_tag, sys.argv)
+        out = io.StringIO()
+        err = io.StringIO()
+        try:
+            gmg.OEKIT_DIR = str(bom)
+            gmg.collect = lambda: _fixture_modules()
+            gmg.proxy_go_directive = lambda p, v, timeout=20.0: next(
+                m["go"] for m in _fixture_modules() if m["path"] == p)
+            if latest_tag == "raise":
+                def _boom():
+                    raise gmg.RemoteReadError("oekit: 远端 tag 读不到（selftest 注入）")
+                gmg.bom_latest_tag = _boom
+            else:
+                gmg.bom_latest_tag = lambda: latest_tag
+            sys.argv = ["gen_matrix_go.py", "--check"]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = gmg.main()
+        finally:
+            (gmg.OEKIT_DIR, gmg.collect, gmg.proxy_go_directive,
+             gmg.bom_latest_tag, sys.argv) = saved
+        return rc, out.getvalue() + err.getvalue()
+
+
+def case_D1_version_matches_latest_tag_passes(gmg=gen_matrix_go) -> None:
+    """裁决 1a 正路径：Version 常量 == 最新 tag ⇒ --check 通过（不误报）。"""
+    rc, out = _check_main_with_fixture(gmg, "v0.7.33", "v0.7.33")
+    _record("D1", rc == gmg.EXIT_OK and "✓ oekit BOM 与远端 tag 一致" in out
+            and "Version 常量" not in out,
+            f"Version == 最新 tag 必须通过（不许误报）：rc={rc} out={out[:240]}")
+
+
+def case_D2_version_lags_latest_tag_is_stale(gmg=gen_matrix_go) -> None:
+    """裁决 1a 牙齿：Version 常量落后最新 tag ⇒ EXIT_STALE（旧形态无门禁抓）。
+
+    战报实锤形态（v0.7.31-33 三个 tag 的 matrix.go 都停在 v0.7.30）。
+    """
+    rc, out = _check_main_with_fixture(gmg, "v0.7.30", "v0.7.33")
+    ok = (rc == gmg.EXIT_STALE == 1 and "Version 常量" in out
+          and "v0.7.30" in out and "v0.7.33" in out
+          and "✓ oekit BOM 与远端 tag 一致" not in out)
+    _record("D2", ok,
+            f"Version 落后最新 tag 必须判陈旧（EXIT_STALE）：rc={rc} out={out[:240]}")
+
+
+def case_D3_tag_unreadable_is_unchecked(gmg=gen_matrix_go) -> None:
+    """裁决 1a 边界：BOM 仓远端 tag 读不到 ⇒ 退出码 2（判不了 ≠ 通过，#79）。"""
+    rc, out = _check_main_with_fixture(gmg, "v0.7.30", "raise")
+    ok = rc == gmg.EXIT_UNREADABLE == 2 and "判不了" in out \
+        and "✓ oekit BOM 与远端 tag 一致" not in out
+    _record("D3", ok,
+            f"tag 读不到必须退出码 2 且不印「一致」（#79）：rc={rc} out={out[:240]}")
+
+
 # ── 用例表 ────────────────────────────────────────────────────────────────
 CASES = [
     ("A1 正常路径：本地有 tag ⇒ 取到真地板", case_A1_local_tag_present, ["A1"]),
@@ -626,6 +714,14 @@ CASES = [
      case_G2_ghost_skipped_falls_through_to_real_tag, ["G2"]),
     ("G3 #294：tag 未 fetch 到 ⇒ 不下结论（#79 口径）",
      case_G3_missing_tag_yields_no_verdict, ["G3"]),
+    ("H1 #313：Line 注释如实描述截断口径与原文出处",
+     case_H1_line_comment_documents_truncation, ["H1"]),
+    ("D1 裁决1a：Version 常量 == BOM 仓最新 tag ⇒ --check 通过",
+     case_D1_version_matches_latest_tag_passes, ["D1"]),
+    ("D2 裁决1a：Version 常量落后最新 tag ⇒ 判陈旧（战报实锤形态）",
+     case_D2_version_lags_latest_tag_is_stale, ["D2"]),
+    ("D3 裁决1a：BOM 仓 tag 读不到 ⇒ 退出码 2（判不了 ≠ 通过）",
+     case_D3_tag_unreadable_is_unchecked, ["D3"]),
 ]
 
 
@@ -708,6 +804,14 @@ def _mutate_ghost_not_skipped():
     )])
 
 
+def _mutate_version_gate_disabled():
+    """裁决 1a 退回旧写法：--check 不校验 Version 常量（战报形态无门禁抓）。"""
+    return _load_mutated("gmg_mut_version_gate", [(
+        "        if latest and version != latest:",
+        "        if False:  # 变异：Version 面不校验（v0.7.31-33 形态放行）",
+    )])
+
+
 MUTATIONS = [
     ("改造B 退回旧写法：go_floor 一律读 {tag}:go.mod",
      _mutate_go_floor_old_shape, {"B1", "B2"}),
@@ -721,6 +825,8 @@ MUTATIONS = [
      _mutate_exported_mutable_globals, {"C2", "C4"}),
     ("#294 退回旧写法：幽灵 tag 不跳过（落点缺 go.mod 也照选）",
      _mutate_ghost_not_skipped, {"G1", "G2"}),
+    ("裁决1a 退回旧写法：--check 不校验 Version 常量 == 最新 tag",
+     _mutate_version_gate_disabled, {"D2"}),
 ]
 
 

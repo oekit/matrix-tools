@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""审计「各仓自身 go.mod 地板 vs 远端最新 tag」这道门禁的自测。
+"""审计「各仓自身 go.mod 地板 vs 远端最新 tag」这道判据的自测。
 
 **为什么要有这个自测**（oekit/oekit#102，2026-11-02）：
-这道门禁此前**不存在**——audit 只核对 BOM 快照的新鲜度 ⇒ 2026-11-01
+这道判据此前**不存在**——audit 只核对 BOM 快照的新鲜度 ⇒ 2026-11-01
 pkg v0.31.1 发布后，**18 处地板漂移**（跨 13 个仓）只能靠人翻出来。
 一道没人验证过的判据，很可能自己就是个假绿。
+
+★ **裁决 2（2026-12-02 第七轮架构横切审计 Lane5）**：「落后远端最新」在
+audit 中从 ❌ 漂移降级为 **⚠ 趋势报告行**（不进退出码/PR 门禁——地板语义=
+声明最低兼容线，落后最新是 pull-based 正常稳态；发版时刻强判据在
+release_train G 档）。本自测因此验证的是**检测力**（落后判出、齐平不误报、
+数字比）与**数据源纪律**（origin/main）——这两点在降级后仍然是硬要求；
+「落后清单进趋势行缓冲、不进 issues」本身也是被验证的契约（见 O1/O5）。
 
 **反证怎么构造**（全部用临时目录造 fixture，**不联网**）：
   1. 地板落后 ⇒ 必须被判出来（且清单里带上仓/文件/依赖/两版号）；
@@ -169,9 +176,9 @@ def main() -> None:
         for f in FAILURES:
             print(f"  ✗ {f}")
         sys.exit(1)
-    print("audit 地板门禁自测通过：落后判出、齐平不误报、数字比、indirect 行、"
+    print("audit 地板判据自测通过：落后判出、齐平不误报、数字比、indirect 行、"
           "嵌套模块 go.mod、自身/非矩阵模块不判、数据源读 origin/main（本地陈旧不假红）、"
-          "读不到 fail-loud，变异自证有效")
+          "落后进 ⚠ 趋势行不进 issues（裁决 2）、读不到 fail-loud，变异自证有效")
 
 
 # ---------- #246：数据源 = origin/main ----------
@@ -240,7 +247,8 @@ def _load_audit_funcs(src: str) -> dict:
 
     ns: dict = {"re": re, "subprocess": subprocess, "Path": Path,
                 "_origin_trees": {}, "_origin_unreadable": {},
-                "_stale_local_main": {}, "_origin_base_tmp": None}
+                "_stale_local_main": {}, "_origin_base_tmp": None,
+                "_floor_trend_lines": []}   # 裁决 2：⚠ 趋势行缓冲（报告区打印）
     for name in ("_origin_main_tree", "scan_repo_floors", "check_repo_go_mod_floors"):
         exec(compile(grab(name), "<audit-slice>", "exec"), ns)
     m = re.search(r"^_FLOOR_REQ_RE = re\.compile\(.*?re\.M\)", src, re.S | re.M)
@@ -271,6 +279,9 @@ def _origin_main_cases() -> None:
         check(not issues,
               f"O1: origin/main 地板已抬 ⇒ 门禁必须零漂移（本地工作树陈旧不得假红，"
               f"#246）——实得 issues={issues}")
+        check(not ns["_floor_trend_lines"],
+              f"O1: origin/main 地板已抬 ⇒ 趋势行缓冲也必须为空（齐平不报趋势，"
+              f"裁决 2 契约）——实得 {ns['_floor_trend_lines']}")
         # 反证：同一棵本地工作树直接当数据源（#246 的旧形态）⇒ 假红 1 条
         tree_out = ns["scan_repo_floors"]("data", work, ns["remote_latest"])
         check(len(tree_out) == 1 and "v0.31.0" in tree_out[0],
@@ -291,6 +302,8 @@ def _origin_main_cases() -> None:
               f"O4: 本地 main 落后必须被记账（提示先 pull）——实得 {ns['_stale_local_main']}")
 
         # ── O5：变异自证 —— 门禁数据源改回本地工作树 ⇒ O1 形态必须从绿转红 ──
+        # （裁决 2 后「落后最新」是 ⚠ 趋势行不进 issues ⇒ 转红证据改看趋势行
+        #   缓冲：本地陈旧数据源必须产出趋势行，origin/main 数据源必须零趋势行。）
         mut = src.replace("root = _origin_main_tree(repo, repo_dir(repo, BASE))",
                           "root = repo_dir(repo, BASE)")
         check(mut != src, "O5 变异未生效：找不到门禁的数据源行")
@@ -302,9 +315,14 @@ def _origin_main_cases() -> None:
             mut_issues: list[str] = []
             mut_ns["check"] = lambda cond, msg: mut_issues.append(msg) if not cond else None
             mut_ns["check_repo_go_mod_floors"]()
-            check(bool(mut_issues) and "v0.31.0" in mut_issues[0],
-                  f"O5: 数据源退回本地工作树 ⇒ 必须假红（证明原判据真的在读 origin/main）"
-                  f"——实得 issues={mut_issues}")
+            check(bool(mut_ns["_floor_trend_lines"])
+                  and any("v0.31.0" in t for t in mut_ns["_floor_trend_lines"]),
+                  f"O5: 数据源退回本地工作树 ⇒ 必须产出地板趋势行（证明原判据真的在读 "
+                  f"origin/main）——实得 trend={mut_ns['_floor_trend_lines']} "
+                  f"issues={mut_issues}")
+            check(not mut_issues,
+                  f"O5: 裁决 2 后「落后最新」不得进 issues（⚠ 趋势行不进退出码/"
+                  f"PR 门禁）——实得 issues={mut_issues}")
 
     # ── O2：origin 读不到 ⇒ 返回 None（fail-loud，不许回退工作树、不许当零漂移）──
     with tempfile.TemporaryDirectory() as td_s:
