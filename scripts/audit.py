@@ -408,7 +408,11 @@ def check_breaking_oracle():
                 # 与「嵌套镜像剔除版」，如 logx BaseLogger.Level——只豁免后者）
                 if not (en[:60] in k or k in en):
                     continue
-                if ev == ver or ev.split(" + ")[0] in (ver or ""):
+                ev0 = ev.split(" + ")[0]
+                # 版本对齐：豁免侧带嵌套前缀（redis/v0.2.23），oracle 读嵌套
+                # 自身 CHANGELOG 时不带（v0.2.23）——后缀段比对补齐方向（#378）
+                if (ev0 == ver or ev0 in (ver or "")
+                        or (ver and ev0.endswith("/" + ver))):
                     return True
             return False
 
