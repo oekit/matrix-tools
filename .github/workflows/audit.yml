@@ -457,7 +457,7 @@ jobs:
         run: python3 scripts/scenario_smoke.py --json | tee scenario-report.txt
       - name: Upload scenario report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: scenario-report
           path: scenario-report.txt
@@ -483,7 +483,7 @@ jobs:
         run: python3 scripts/compat_probe.py --json | tee compat-report.txt
       - name: Upload compat report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: compat-report
           path: compat-report.txt
