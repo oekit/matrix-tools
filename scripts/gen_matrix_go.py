@@ -695,10 +695,27 @@ def main() -> int:
             print(f"读不到 BOM 仓远端 tag ⇒ Version 常量核对**未完成**"
                   f"（判不了 ≠ 通过，#79）：{e}", file=sys.stderr)
             return EXIT_UNREADABLE
-        if latest and version != latest:
-            print(f"❌ matrix.go 的 Version 常量 {version} ≠ BOM 仓最新 tag {latest}"
-                  f"（打 tag 前跑 gen_matrix_go.py --version {latest} 更新产物）")
-            return EXIT_STALE
+        # 方向修正（2026-12-04 实测：发版流程是「先合下一版快照 PR、再打 tag」——
+        # 旧判据 `version != latest` 在 PR CI 时刻必然红（v0.12.1 对 v0.12.0），
+        # 与 release_train 的 prewrite→tag 顺序结构性冲突）。语义应为：**落后是
+        # 缺陷（v0.7.31-33 三 tag 停在 v0.7.30 的原病），超前是预打 tag 的正常
+        # 中间态**。⇒ 只红 cur < latest；cur == latest（tag 后）与 cur > latest
+        # （tag 前）皆过。
+        def _vt(v: str):
+            m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", v or "")
+            return tuple(int(x) for x in m.groups()) if m else None
+
+        cur_t, lat_t = _vt(version), _vt(latest)
+        if latest:
+            if cur_t is not None and lat_t is not None:
+                if cur_t < lat_t:
+                    print(f"❌ matrix.go 的 Version 常量 {version} 落后 BOM 仓最新 tag {latest}"
+                          f"（陈旧的版本引用——跑 gen_matrix_go.py --version <下一版> 重生成）")
+                    return EXIT_STALE
+            elif version != latest:
+                print(f"❌ matrix.go 的 Version 常量 {version} ≠ BOM 仓最新 tag {latest}"
+                      f"（无法比较 semver 且不相等——按判不了处理）")
+                return EXIT_STALE
         if changed:
             print(f"❌ oekit BOM 陈旧（跑 gen_matrix_go.py 重生成并打新 tag）：{', '.join(changed)}")
             return 1

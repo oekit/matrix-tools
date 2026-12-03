@@ -670,6 +670,16 @@ def case_D2_version_lags_latest_tag_is_stale(gmg=gen_matrix_go) -> None:
             f"Version 落后最新 tag 必须判陈旧（EXIT_STALE）：rc={rc} out={out[:240]}")
 
 
+def case_D4_version_ahead_of_tag_passes(gmg=gen_matrix_go) -> None:
+    """方向修正（2026-12-04）：Version **超前**最新 tag = 预打 tag 的正常中间态
+    （release_train 先合快照 PR 再打 tag）⇒ 必须放行，不得判陈旧。"""
+    rc, out = _check_main_with_fixture(gmg, "v0.12.1", "v0.12.0")
+    ok = (rc != gmg.EXIT_STALE) and ("Version 常量 v0.12.1 落后" not in out) \
+        and ("Version 常量 v0.12.1 ≠" not in out)
+    _record("D4", ok,
+            f"Version 超前最新 tag 必须放行（预打 tag 中间态）：rc={rc} out={out[:240]}")
+
+
 def case_D3_tag_unreadable_is_unchecked(gmg=gen_matrix_go) -> None:
     """裁决 1a 边界：BOM 仓远端 tag 读不到 ⇒ 退出码 2（判不了 ≠ 通过，#79）。"""
     rc, out = _check_main_with_fixture(gmg, "v0.7.30", "raise")
@@ -720,6 +730,8 @@ CASES = [
      case_D1_version_matches_latest_tag_passes, ["D1"]),
     ("D2 裁决1a：Version 常量落后最新 tag ⇒ 判陈旧（战报实锤形态）",
      case_D2_version_lags_latest_tag_is_stale, ["D2"]),
+    ("D4 方向修正：Version 超前最新 tag ⇒ 放行（预打 tag 中间态）",
+     case_D4_version_ahead_of_tag_passes, ["D4"]),
     ("D3 裁决1a：BOM 仓 tag 读不到 ⇒ 退出码 2（判不了 ≠ 通过）",
      case_D3_tag_unreadable_is_unchecked, ["D3"]),
 ]
