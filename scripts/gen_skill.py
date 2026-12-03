@@ -58,6 +58,30 @@ SKILL_DIR = MT_ROOT / "skills" / "oekit"
 # gen_diagram 行结构与 ARROWS 同行相邻校验）；② logx 下沉基础库带（logx
 # 零 oekit 依赖是纯地基，authx 等 18 仓 require 它——下沉无条件安全）。
 # 每个带名仍与成员语义相符；对调后 dep_gate 展示带对账 ⚠ 归零。
+#
+# 2026-12-04 第七轮架构横切审计 Lane5 裁决 5（手写层表派生化）——
+# **层序单源自 MODULES，成员保留为手写语义分组**。形态裁决（两候选实测后定）：
+#
+#   否决形态 A「LAYER_BOUNDS 纯切段派生成员」（层名+层首模块 → 按 MODULES 序
+#   切连续段得成员）。对当前 MODULES 实测两条硬证据，A 必然撞渲染红线：
+#     ① 成员非连续：3/5 层在 MODULES 序下不是连续段——band 沿 MODULES 切出
+#        9 段（>5 层）：通信 {7,12,13,17,18}、数据访问 {8,9,10,11,14}、
+#        应用引导 {15,16,19,20,21,22} 与邻层交错。切段必改成员归属
+#        （nns/nns-endpoint 会被切进「应用引导」、timertask 进「通信」），
+#        既撞逐字节渲染红线，也推翻 #337 刚裁定的带语义。
+#     ② 层内渲染序 ≠ MODULES 序：可观测性/通信/应用引导 3 层的展示顺序与
+#        MODULES 序不同（如通信渲染 httpx→…→registry，MODULES 序 registry 在最底）。
+#        切段派生的层内序 = MODULES 序 ⇒ 五层展示逐字节必漂。
+#   （要让 A 成立须把 MODULES 重排成「层块」——那是 README/站点/matrix.go 行序
+#     全变的跨仓产物再生成波，且层内渲染序仍需动；超出本裁决边界，不采纳。）
+#
+#   采纳形态 B「层名+成员保留 + 层边界派生断言」：derive_layer_bounds() 从
+#   MODULES 序派生每层首现位次（层边界标记，LAYER_BOUNDS），import 即断言
+#   死键/空层/重复登记/覆盖恰等/层序与 MODULES 序一致——展示层结构违例从
+#   「audit 对账看住」升级为 import fail-loud；层的先后次序自此由 MODULES 序
+#   唯一决定（「层序口径三套」的**序**面在数据结构层面终结）。成员名单仍是
+#   手写语义分组（#337 带语义），其与 MODULES 的交错是已知结构事实——
+#   成员面漂移由 check_drift/audit 重渲染比对管（渲染不变量见 selftest）。
 LAYERS: list[tuple[str, list[str]]] = [
     ("应用引导 · 框架生态", ["bootstrap", "hertz", "kitex", "middleware", "workflow", "k8s"]),
     ("数据访问", ["gormx", "redisx", "etcdx", "data", "timertask"]),
@@ -65,6 +89,59 @@ LAYERS: list[tuple[str, list[str]]] = [
     ("可观测性", ["tracing", "metrics"]),
     ("基础库", ["pkg", "concurrency", "logx", "core", "authx"]),
 ]
+
+
+def derive_layer_bounds(layers: list[tuple[str, list[str]]] | None = None,
+                        modules: list[str] | None = None) -> list[tuple[str, str]]:
+    """从 MODULES 序派生层边界（每层在 MODULES 中的首现模块），结构违例 fail-loud。
+
+    返回 [(层名, 该层在 MODULES 中的首现模块), ...]（按渲染序自顶向下）。
+    层边界即层在 MODULES 序上的「切入标记」：首现位次必须随渲染序严格递减
+    ——层序因此由 MODULES 序唯一决定（Lane5 裁决 5 形态 B；形态 A 纯切段
+    不可行的证据见 LAYERS 上方注释）。
+
+    fail-loud 判据（每条都是「结构不可能」而非「对账看住」）：
+      死键   成员不在 MODULES（模块改名/删仓后表里留旧名）⇒ ValueError
+      空层   某层成员为空（切不出任何东西）⇒ ValueError
+      重复   同一模块登记进两层（层归属歧义）⇒ ValueError
+      覆盖   LAYERS 并集 ≠ MODULES（漏层/漏模块）⇒ ValueError
+      层序   某层首现位次不随渲染序严格递减（手写层序与 MODULES 序说反）⇒ ValueError
+
+    参数化（layers/modules）供 selftest 变异自证：真数据只在 import 期跑一次，
+    夹具通过传参注入，不改模块级状态。
+    """
+    layers = LAYERS if layers is None else layers
+    modules = MODULES if modules is None else modules
+    idx = {m: i for i, m in enumerate(modules)}
+    seen: dict[str, str] = {}
+    bounds: list[tuple[str, str]] = []
+    for label, members in layers:
+        if not members:
+            raise ValueError(f"LAYERS 空层：「{label}」没有任何成员")
+        for m in members:
+            if m not in idx:
+                raise ValueError(f"LAYERS 死键：「{label}」的 {m} 不在 MODULES"
+                                 f"（模块改名/删仓后未同步层表）")
+            if m in seen:
+                raise ValueError(f"LAYERS 重复登记：{m} 同属「{seen[m]}」与「{label}」"
+                                 f"（层归属歧义）")
+            seen[m] = label
+        bounds.append((label, modules[min(idx[m] for m in members)]))
+    missing = sorted(set(modules) - set(seen))
+    if missing:
+        raise ValueError(f"LAYERS 未覆盖 MODULES（漏层/漏模块）：{missing}")
+    heads = [idx[head] for _, head in bounds]
+    if any(a <= b for a, b in zip(heads, heads[1:])):
+        detail = ", ".join(f"{name}={head}(#{pos})"
+                           for (name, head), pos in zip(bounds, heads))
+        raise ValueError(f"LAYERS 层序与 MODULES 序矛盾（渲染序自顶向下 ⇒ 各层首现"
+                         f"位次须严格递减）：{detail}")
+    return bounds
+
+
+# 派生层边界（只读事实，import 期求值 ⇒ 上方任一判据违例在任何消费方 import
+# gen_skill 时即炸；渲染仍走 LAYERS，边界数据供 selftest/人读对账）。
+LAYER_BOUNDS: list[tuple[str, str]] = derive_layer_bounds()
 
 # 场景选型表：scene=我要做什么 / use=用什么（可含子包路径） / tips=组合与姿势 /
 # redline=违反即返工的判据 / mods=涉及根模块（audit 校验 ∈ MODULES，防改名后留死键）
