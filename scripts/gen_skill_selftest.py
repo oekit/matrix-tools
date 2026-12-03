@@ -11,6 +11,11 @@
      行格式 go get + 全 oekit 前缀、计数文案派生自 len()（不许硬编码 24）
   6. 场景覆盖（#344 P4 准入三问问2）：MODULES ⊆ SCENARIOS.mods，missing 必须空；
      准入三问文本投影在 rules.md
+  7. LAYERS 派生断言（第七轮审计 Lane5 裁决 5，形态 B）：derive_layer_bounds
+     从 MODULES 序派生层边界且结构违例 fail-loud——死键/漏层/重复登记/层序
+     与 MODULES 序矛盾/空层五类变异逐一必须 ValueError（死键从「audit 对账
+     看住」到 import/调用即炸）；渲染不变量 = check_drift() 空（层表派生化
+     不许动渲染出口，SKILL/rules/modules/pkg/selection 逐字节不变）
 
 附：skills/*/SKILL.md 的 frontmatter name 与目录名一致（release/sweep 是手写件，
 没有生成器兜底，拼错 name = ZCode 装载后触发不了）。
@@ -74,6 +79,54 @@ expect(layered == mod_set,
 dupes = [m for _, mods in gen_skill.LAYERS for m in mods
          if sum(m in ms for _, ms in gen_skill.LAYERS) > 1]
 expect(not dupes, f"LAYERS 里重复登记的模块：{dupes}")
+
+# 3b) LAYERS 层边界派生（Lane5 裁决 5 形态 B）：层序/层边界从 MODULES 单源派生
+_bounds = gen_skill.derive_layer_bounds()
+expect(_bounds == gen_skill.LAYER_BOUNDS,
+       f"derive_layer_bounds 与 import 期 LAYER_BOUNDS 不一致：{_bounds}")
+expect([n for n, _ in _bounds] == [n for n, _ in gen_skill.LAYERS],
+       f"派生层边界与 LAYERS 层名/层序不一致：{_bounds}")
+_idx = {m: i for i, m in enumerate(MODULES)}
+_pos = [_idx[head] for _, head in _bounds]
+expect(all(a > b for a, b in zip(_pos, _pos[1:])),
+       "层边界首现位次未随渲染序严格递减（层序与 MODULES 序矛盾）："
+       + str(list(zip([n for n, _ in _bounds], _pos))))
+for (name, head), (_, members) in zip(_bounds, gen_skill.LAYERS):
+    expect(head in members,
+           f"层「{name}」边界模块 {head} 不属于该层（边界须锚在本层成员上）")
+    expect(head == MODULES[min(_idx[m] for m in members)],
+           f"层「{name}」边界 {head} 非该层在 MODULES 中的首现模块")
+
+
+# 3c) 结构违例变异自证：五类违例必须各自 fail-loud（且是对应判据报的，不许
+#     被别的检查顺手拦下充数）——死键从「audit 对账看住」到调用即炸
+def _expect_fail_loud(layers, what: str, token: str) -> None:
+    try:
+        gen_skill.derive_layer_bounds(layers=layers)
+    except ValueError as e:
+        expect(token in str(e), f"「{what}」的报错不含判据词「{token}」：{e}")
+        return
+    expect(False, f"LAYERS 结构违例未 fail-loud：{what}")
+
+
+_L = gen_skill.LAYERS
+_expect_fail_loud([(_n, _m + ["ghost-repo"]) if i == 0 else (_n, list(_m))
+                   for i, (_n, _m) in enumerate(_L)],
+                  "死键（MODULES 外模块名）", "死键")
+_expect_fail_loud([(_n, _m[:-1]) for _n, _m in _L],
+                  "覆盖缺口（成员漏登记）", "未覆盖")
+_dup = [(_n, list(_m)) for _n, _m in _L]
+_dup[0][1].append(_L[-1][1][0])  # 把基础库首成员（pkg）同时登记进应用引导
+_expect_fail_loud(_dup, "重复登记（同模块进两层）", "重复登记")
+_expect_fail_loud([_L[1], _L[0]] + list(_L[2:]),
+                  "层序与 MODULES 序矛盾（前两层对调）", "层序与 MODULES 序矛盾")
+_expect_fail_loud([(_L[0][0], [])] + list(_L[1:]), "空层", "空层")
+
+# 3d) 渲染不变量（Lane5 裁决 5 红线）：层表派生化不许动渲染出口——
+#     skills/oekit 四件 + 站点 selection.md 与渲染器逐字节一致
+_drift = gen_skill.check_drift()
+expect(not _drift,
+       f"渲染不变量破坏（产物与渲染器漂移，跑 make gen-skill）：{_drift}")
 
 # 4) 红线精华与单源的从属关系（token 级，不做全等）
 TOKENS = ("BizError", "mw.Fail", "Delegating", "GoSafe", "Close(ctx)", "userFn", "XxxOption")
@@ -150,4 +203,5 @@ if failures:
     for f in failures:
         print(f"  - {f}")
     raise SystemExit(1)
-print("✓ gen_skill 自测通过（渲染确定性 / 死键 / LAYERS 覆盖 / 红线出处 / frontmatter / 场景覆盖 #344）")
+print("✓ gen_skill 自测通过（渲染确定性 / 死键 / LAYERS 覆盖 / 层边界派生 fail-loud "
+      "/ 渲染不变量 / 红线出处 / frontmatter / 场景覆盖 #344）")
