@@ -561,6 +561,9 @@ def check_go_floor_pairing(repo: str, d):
 # 读失败也缓存，但**仍记一条漂移**（matrix-tools#79 的口径不变）：
 # 「读不到」永远不等于「没有 tag」。
 enable_tag_cache()
+# 跨 org 消费面：模块全路径 → 消费方名集合（reverse_floors 抓取时顺路收集，
+# 零额外网络）。用途 = api-lifecycle 清单覆盖提示（⚠ 可见不阻塞，见报告尾）。
+_cross_org_consumed: dict[str, set[str]] = {}
 if REMOTE_TAGS:
     # 本地不存在的仓先过滤（audit_fail_loud 用例1：空 base 夹具上 prefetch 的
     # repo_dir 会 FileNotFoundError 冒泡 ⇒ 报告只剩崩溃行，「仓检出失败」的
@@ -592,7 +595,8 @@ if REMOTE_TAGS:
         # 事实源复用上面预取的远端 tag 缓存 ⇒ 零额外 tag 读；消费方 go.mod 走
         # raw.githubusercontent（HEAD，不吃本地 clone 陈旧的亏）。
         progress("阶段 1/7 反向依赖核查（跨 org 消费方）…")
-        _reverse_floor_lines, _reverse_floor_err = cross_org_floor_warnings()
+        _reverse_floor_lines, _reverse_floor_err = cross_org_floor_warnings(
+            consumed_out=_cross_org_consumed)
         progress("阶段 1/7 完成")
 else:
     _stale_local_tags = {}
@@ -1944,13 +1948,38 @@ if _scenario_cov is not None:
         _cov_s += f"（缺口 {', '.join(_scenario_cov[2])}）"
 else:
     _cov_s = "场景覆盖未核对（skills 渲染器不可用）"
-_lc_have = 0
+_lc_with = set()
 for _r in MODULES:
     try:
         if (repo_dir(_r, BASE) / "api-lifecycle.yaml").exists():
-            _lc_have += 1
+            _lc_with.add(_r)
     except FileNotFoundError:
         pass
+# api-lifecycle 清单覆盖提示（2026-12-05 治理采购：消费面 = 对外承诺面）。
+# 判据 = 「有跨 org 消费方」×「无清单」：证据来自 reverse_floors 同轮抓取的
+# 消费方 go.mod（零额外网络），模块归属按根模块归类（嵌套模块 require 计入
+# 父模块）。**⚠ 可见不阻塞**——清单接入是逐仓演进，23/23 不是门禁判据；但
+# 「对侧有人依赖、本侧没有承诺面」必须可见，不能静默。
+# ⚠ 计数只用 len(...) —— 不手写「N/N 个模块」的绝对数字（matrix.py 的纪律：
+# 注释/文案里的模块数人工同步必漂）。
+_cross_org_modules: dict[str, set[str]] = {}
+_oe_prefix = f"github.com/{ORG}/"
+for _full, _names in _cross_org_consumed.items():
+    if not _full.startswith(_oe_prefix):
+        continue
+    _root = _full[len(_oe_prefix):].split("/")[0]
+    if _root in MODULES:
+        _cross_org_modules.setdefault(_root, set()).update(_names)
+_lc_missing = sorted(set(_cross_org_modules) - _lc_with)
+if _lc_missing:
+    print(f"⚠ api-lifecycle 清单缺口（可见不阻塞，全模块接入非门禁判据）："
+          f"{len(_lc_missing)}/{len(_cross_org_modules)} 个有跨 org 消费方的模块尚未接入清单")
+    for _m in _lc_missing:
+        _cs = sorted(_cross_org_modules[_m])
+        _sample = "、".join(_cs[:5]) + (f" 等 {len(_cs)} 个" if len(_cs) > 5 else "")
+        print(f"  ⚠ {_m}: 跨 org 消费方有 {_sample} 但无 api-lifecycle.yaml"
+              f"——有外部消费面的模块建议按 pkg 范式接入清单")
+_lc_have = len(_lc_with)
 _gates = len(list(Path(__file__).resolve().parent.glob("*selftest.py")))
 print(f"进度指标（#344 换轨）：{_cov_s} · api-lifecycle 清单 {_lc_have}/{len(MODULES)}"
       f" · 自测门禁 {_gates} 道（模块数只作事实面，不作进度）")

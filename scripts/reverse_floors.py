@@ -202,7 +202,8 @@ def parse_consumer_requires(text: str) -> dict[str, str]:
 
 
 def cross_org_floor_drifts(consumers: dict[str, list[str]], latest: dict[str, str],
-                           fetcher=None) -> tuple[list[str], list[str]]:
+                           fetcher=None,
+                           consumed_out: dict[str, set] | None = None) -> tuple[list[str], list[str]]:
     """核查全部消费方 ⇒ (漂移列表, 警告列表)。
 
     漂移（❌，可行动）：
@@ -211,6 +212,12 @@ def cross_org_floor_drifts(consumers: dict[str, list[str]], latest: dict[str, st
     警告（⚠，环境/清单卫生，不阻塞）：
       - 消费方 go.mod 读不到 ⇒ 「未核对」（读不到 ≠ 没有，#79 同族）；
       - 登记仓不再依赖 oekit（清单过期）。
+
+    consumed_out（可选）：收集「模块全路径 → 消费方名集合」（如
+    `github.com/oekit/pkg` → {oagentkit/llm, ...}）。调用方用它判断哪些模块
+    有跨 org 消费面（audit 的 api-lifecycle 清单覆盖提示）——**复用本函数已抓
+    的 go.mod，不额外联网**；消费方 go.mod 读不到时不进映射（读不到 ≠ 没有，
+    由上方 warns 显式可见）。
     """
     drifts: list[str] = []
     warns: list[str] = []
@@ -235,6 +242,9 @@ def cross_org_floor_drifts(consumers: dict[str, list[str]], latest: dict[str, st
                 continue
             req = parse_consumer_requires(text)
             per_consumer[name] = req
+            if consumed_out is not None:
+                for mod in req:
+                    consumed_out.setdefault(mod, set()).add(name)
             if not req:
                 warns.append(f"{name}：登记在消费方清单里但 go.mod 不再 require "
                              f"github.com/oekit/* ⇒ 登记已过期，请从 "
@@ -299,7 +309,8 @@ def discover_candidates() -> list[str]:
 
 
 def cross_org_floor_warnings(latest: dict[str, str] | None = None,
-                             fetcher=None) -> tuple[list[str], str | None]:
+                             fetcher=None,
+                             consumed_out: dict[str, set] | None = None) -> tuple[list[str], str | None]:
     """audit 用的**报告形态**：返回 (⚠ 行列表, 不可用原因)。
 
     与 standalone（exit 1）的区别：跨 org 地板落后在 audit 里是 **⚠ 可见不阻塞**
@@ -307,12 +318,15 @@ def cross_org_floor_warnings(latest: dict[str, str] | None = None,
     行动上（#267：本侧报告是**协调通道**，不是对侧的执行器）。清单卫生与
     「未核对」也一并显式可见（#79 同族：读不到 ≠ 没有，判不了 ≠ 通过）。
     latest=None 时自查取远端事实（audit 调用时已开 tag 缓存，零额外网络读）。
+    consumed_out 透传给 cross_org_floor_drifts（api-lifecycle 覆盖提示用，
+    复用同一轮消费方 go.mod 读取）。
     """
     try:
         consumers = load_consumers()
         if latest is None:
             latest = unit_latest_versions()
-        drifts, warns = cross_org_floor_drifts(consumers, latest, fetcher=fetcher)
+        drifts, warns = cross_org_floor_drifts(consumers, latest, fetcher=fetcher,
+                                               consumed_out=consumed_out)
     except Exception as e:  # noqa: BLE001 —— 判不了必须显式说，不当通过
         return [], f"反向依赖核查不可用：{e}——跨 org 消费面**未核对**（判不了 ≠ 通过）"
     lines = list(warns)

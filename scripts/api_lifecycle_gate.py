@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """API 生命周期门禁：清单 ↔ 包注释标记 ↔ 生产包集合，三处一致才绿。
 
-为什么门禁住治理仓（本脚本）而不是 pkg 仓
+为什么门禁住治理仓（本脚本）而不是各模块仓
 -------------------------------------------------
 pkg 是**零第三方依赖仓**（CI 强制 `go list -m all` 只允许本模块一行），
 解析 YAML 需要 pyyaml ⇒ 门禁若住在 pkg 仓就破这条红线。
-⇒ 判定逻辑放本仓（matrix-tools），pkg 仓只留声明面：
-   - `api-lifecycle.yaml`（定级 + 理由 + 定级版本）
+⇒ 判定逻辑放本仓（matrix-tools），模块仓只留声明面：
+   - `api-lifecycle.yaml`（定级 + 理由 + 定级版本 + symbol 删除期限）
    - 各包注释里的 `// 生命周期: <级别>` 标记
    - `docs/api-compat.md`（口径书）
 消费方的依赖图不受任何影响。这与 oekit/oekit 的 BOM 门禁同范式：
 「判据脚本住在治理仓，本仓只有产物」。
+
+通用化（2026-12-05）：脚本不再硬编码 pkg 的 module 路径——`--repo` 指向哪个
+仓，就从那个仓的 `go.mod` `module` 行读 selfModule（replacement 只能指向本仓
+内的符号）。同一份判据可直接服务后续接入清单的模块仓。
 
 为什么用行解析而不是 yaml 库
 -----------------------------
@@ -20,15 +24,20 @@ matrix-tools **刻意不引 pyyaml**（见 dependabot_dirs.py 的同款纪律：
 行解析足够，且**拼错字段名会直接判红**（行解析找不到该字段即报缺字段），
 比 yaml 库的静默忽略更安全。
 
-判据（三类集合级判定）
-----------------------
+判据（集合级 + 期限）
+--------------------
 1. 覆盖：清单 ↔ 生产包集合，双向判差（漏登记 / 幽灵登记都不许）；
 2. 标记：清单 level ↔ 包注释标记，级别必须一致且**恰好一处**；
 3. 自洽：每条登记的 reason 必填、since 形如 vX.Y.Z、level 在词表内；
-4. 替代指向：replacement 指向的符号必须真实存在（对齐 kernel 的 checkReplacements）。
+4. 替代指向：replacement 指向的符号必须真实存在（对齐 kernel 的 checkReplacements）；
+5. 删除期限：symbols 条目的 `remove`（承诺删除的最晚版本，vX.Y.Z）必填且
+   形态合法；**当前最新顶层 tag ≥ remove 而符号仍在 ⇒ 红**（到期未删即违约）。
+   退出路径：删除符号并同步移除登记（删除走 BREAKING + CHANGELOG）。
+   最新 tag 从目标仓 `git tag` 读取（只认顶层 vX.Y.Z）；读不到时可用
+   `--latest-tag` 显式声明，未声明则「判不了 ≠ 通过」判红。
 
 用法：
-  python3 scripts/api_lifecycle_gate.py --repo <pkg 仓路径>
+  python3 scripts/api_lifecycle_gate.py --repo <Go 模块仓路径> [--latest-tag vX.Y.Z]
   退出码：0=一致 / 1=真漂移 / 2=读不到事实（判不了 ≠ 通过）
 """
 from __future__ import annotations
@@ -36,22 +45,21 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 LEVELS = {"Experimental", "Stable", "Deprecated"}
 MANIFEST_NAME = "api-lifecycle.yaml"
-# 本仓 module 路径：replacement 只能指向本仓内的符号（对齐 kernel 的 selfModule）
-SELF_MODULE = "github.com/oekit/pkg"
 MARKER_RE = re.compile(r"^生命周期[:：]\s*(Experimental|Stable|Deprecated)\b")
-SINCE_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+VERSION_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 # 生产包排除项（每条都要写明理由，不允许调用方传参放宽）
 SKIP_DIRS = {"testdata", "vendor", "node_modules", ".git"}
 
 
 class Entry:
-    __slots__ = ("pkg", "level", "since", "reason", "replacement", "symbol")
+    __slots__ = ("pkg", "level", "since", "reason", "replacement", "remove", "symbol")
 
     def __init__(self, pkg: str, symbol: str = ""):
         self.pkg = pkg
@@ -60,6 +68,7 @@ class Entry:
         self.since = ""
         self.reason = ""
         self.replacement = ""
+        self.remove = ""          # symbol 级：承诺删除的最晚版本（vX.Y.Z）
 
 
 def parse_manifest(path: Path):
@@ -95,7 +104,7 @@ def parse_manifest(path: Path):
         if not in_packages and not in_symbols:
             continue
         if in_symbols:
-            # symbol 级条目：- pkg: X / symbol: Y + since/reason/replacement
+            # symbol 级条目：- pkg: X / symbol: Y + since/remove/reason/replacement
             m = re.match(r"^-\s*pkg:\s*(\S+)\s*$", stripped)
             if m:
                 cur = Entry(m.group(1))
@@ -103,13 +112,15 @@ def parse_manifest(path: Path):
                 continue
             if cur is None:
                 continue
-            m = re.match(r"^(symbol|since|reason|replacement):\s*(.*)$", stripped)
+            m = re.match(r"^(symbol|since|remove|reason|replacement):\s*(.*)$", stripped)
             if m:
                 key, val = m.group(1), m.group(2).strip()
                 if key == "symbol":
                     cur.symbol = val
                 elif key == "since":
                     cur.since = val
+                elif key == "remove":
+                    cur.remove = val
                 elif key == "reason":
                     cur.reason = val
                 elif key == "replacement":
@@ -164,16 +175,61 @@ def discover_packages(root: Path) -> list:
     return sorted(out)
 
 
-def scan_markers(root: Path, pkg: str):
-    """扫描一个包的包注释标记。
+def read_module(root: Path) -> str:
+    """从目标仓 go.mod 读 module 行；读不到返回空串（调用方按「判不了」处理）。
 
-    返回 (标记列表 [(级别, 文件名)], import 路径列表)。
+    通用化后的唯一 selfModule 事实源——不再硬编码 github.com/oekit/pkg。
+    """
+    try:
+        lines = (root / "go.mod").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for ln in lines:
+        m = re.match(r"^module\s+(\S+)\s*$", ln.strip())
+        if m:
+            return m.group(1)
+    return ""
+
+
+def version_tuple(v: str):
+    """vX.Y.Z ⇒ (X, Y, Z)；形态不合法返回 None（与 VERSION_RE 同口径）。"""
+    m = VERSION_RE.match(v)
+    if not m:
+        return None
+    return tuple(int(x) for x in m.groups())
+
+
+def latest_top_tag(repo: Path):
+    """仓内最新**顶层** tag（vX.Y.Z）⇒ (tag, 失败原因)。
+
+    只认顶层 tag：形如 `<子目录>/vX.Y.Z` 的嵌套模块 tag 不参与——symbols 段
+    登记的是本仓根模块导出的符号，删除期限按本仓根模块的发布节奏算。
+
+    tag 读不到的原因显式返回（浅克隆未取 tag / 非 git 目录 / git 不可用）：
+    调用方按「判不了 ≠ 通过」处理，而不是静默跳过期限判据。
+    """
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "tag", "--list"],
+                           capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, "git 不可用（%s）" % e
+    if r.returncode != 0:
+        return None, (r.stderr.strip().splitlines()[0] if r.stderr.strip()
+                      else "git tag 退出码 %d" % r.returncode)
+    tags = [t.strip() for t in r.stdout.splitlines() if version_tuple(t.strip())]
+    if not tags:
+        return None, "仓内没有 vX.Y.Z 顶层 tag（浅克隆请先 fetch tag）"
+    return max(tags, key=version_tuple), ""
+
+
+def scan_markers(root: Path, pkg: str):
+    """扫描一个包的包注释标记 ⇒ [(级别, 文件名)]。
+
     标记只认**紧邻 package 声明之前的连续注释块**（即真正的 package doc）——
     散落在文件中间的同型注释不算标记（那不是 godoc 承载处）。
     """
     d = root / pkg
     hits = []
-    imports = []
     for f in sorted(d.glob("*.go")):
         if f.name.endswith("_test.go"):
             continue
@@ -201,12 +257,10 @@ def scan_markers(root: Path, pkg: str):
             m = MARKER_RE.match(t)
             if m:
                 hits.append((m.group(1), f.name))
-        for m2 in re.finditer(r'"(github\.com/oekit/pkg[^"]*)"', src):
-            imports.append(m2.group(1))
-    return hits, imports
+    return hits
 
 
-def split_replacement(repl):
+def split_replacement(repl, self_module: str):
     """拆「import 路径.符号名」⇒ (包相对路径, 符号名)；形态非法返回 None。
 
     对齐 kernel 的 splitReplacement：末段取符号名（用 rfind 而非 split——
@@ -217,12 +271,12 @@ def split_replacement(repl):
         return None
     import_path = repl[:i]
     name = repl[i + 1:]
-    if not import_path.startswith(SELF_MODULE + "/"):
+    if not import_path.startswith(self_module + "/"):
         return None
     head = name[:1]
     if not head.isalpha() or not head.isupper():
         return None  # 导出符号：首字母大写（未导出 / 下划线开头一律不算）
-    rel = import_path[len(SELF_MODULE) + 1:]
+    rel = import_path[len(self_module) + 1:]
     if not rel or ".." in rel:
         return None
     return rel, name
@@ -393,7 +447,7 @@ def scan_deprecated_symbols(root: Path):
     return hits, unreadable
 
 
-def check_replacements(repo, entries):
+def check_replacements(repo, entries, self_module):
     """Deprecated 条目的替代指向必须真实存在（对齐 kernel checkReplacements）。
 
     判据：形态是「<selfModule>/<包>.<导出符号>」，包目录存在，且该包生产代码里
@@ -403,10 +457,10 @@ def check_replacements(repo, entries):
     for e in entries:
         if not e.replacement:
             continue
-        parts = split_replacement(e.replacement)
+        parts = split_replacement(e.replacement, self_module)
         if parts is None:
             probs.append("%s: replacement %r 不是「%s/<包>.<导出符号>」形态"
-                         % (e.pkg, e.replacement, SELF_MODULE))
+                         % (e.pkg, e.replacement, self_module))
             continue
         rel, sym = parts
         d = repo / rel
@@ -424,14 +478,19 @@ def check_replacements(repo, entries):
     return probs
 
 
-def check(repo: Path) -> list:
+def check(repo: Path, latest_tag: str | None = None) -> list:
     probs = []
     manifest_path = repo / MANIFEST_NAME
     if not manifest_path.exists():
-        return ["读不到 %s：pkg 仓里没有 API 生命周期清单" % MANIFEST_NAME]
+        return ["读不到 %s：目标仓里没有 API 生命周期清单" % MANIFEST_NAME]
     parsed = parse_manifest(manifest_path)
     if parsed is None:
         return ["%s 解析失败（清单格式或字段名有误）" % MANIFEST_NAME]
+    # selfModule 的唯一事实源 = 目标仓 go.mod（不再硬编码 pkg）：replacement
+    # 只允许指向本仓内的符号，通用化后同一判据可直接服务其它模块仓。
+    self_module = read_module(repo)
+    if not self_module:
+        return ["读不到 go.mod 的 module 行——replacement 的仓内判据无法核对（判不了 ≠ 通过）"]
     version, entries = parsed
     if version != 1:
         probs.append("清单 version = %d，本门禁只认 1" % version)
@@ -448,7 +507,7 @@ def check(repo: Path) -> list:
         seen.add(e.pkg)
         if e.level not in LEVELS:
             probs.append("%s: level %r 不在词表（Experimental/Stable/Deprecated）" % (e.pkg, e.level))
-        if not SINCE_RE.match(e.since):
+        if not VERSION_RE.match(e.since):
             probs.append("%s: since %r 不是 vX.Y.Z 形态" % (e.pkg, e.since))
         if not e.reason:
             probs.append("%s: reason 为空——定级理由每条必填，没有理由的承诺无从复核" % e.pkg)
@@ -470,7 +529,7 @@ def check(repo: Path) -> list:
     for e in entries:
         if e.symbol or e.pkg not in actual_set:
             continue
-        hits, _ = scan_markers(repo, e.pkg)
+        hits = scan_markers(repo, e.pkg)
         if len(hits) == 0:
             probs.append("%s: 包注释里没有「生命周期: <级别>」标记——在 package doc 里加一行，与清单 level 一致" % e.pkg)
         elif len(hits) > 1:
@@ -480,11 +539,18 @@ def check(repo: Path) -> list:
             probs.append("%s: 包注释标记 %s 与清单 level %s 不一致（判据面在 %s）" % (e.pkg, hits[0][0], e.level, hits[0][1]))
     # 替代指向：符号必须真实存在（对齐 kernel checkReplacements）
     # 只判包级条目——symbol 级的替代常指向 stdlib（形态不同，在下方单独判）
-    probs.extend(check_replacements(repo, [e for e in entries if not e.symbol]))
+    probs.extend(check_replacements(repo, [e for e in entries if not e.symbol], self_module))
     # ---- symbol 级退役登记（2026-11-28 治理审计：symbol 级 Deprecated 不进
     # 清单 ⇒ CI 看不见，Stable 包里的退役符号没有注册的移除计划）----
     sym_entries = [e for e in entries if e.symbol]
-    pkg_entries = [e for e in entries if not e.symbol]
+    # 删除期限的最新 tag 事实：只在存在合法 remove 时需要读；读不到就显式判红
+    # （判不了 ≠ 通过），而不是把「没取到 tag」当成「还没到期」。
+    latest = latest_tag
+    if latest is None and any(e.remove and VERSION_RE.match(e.remove) for e in sym_entries):
+        latest, tag_err = latest_top_tag(repo)
+        if tag_err:
+            probs.append("remove 期限判据无法核对最新顶层 tag：%s——无 tag 环境可显式传 "
+                         "--latest-tag（判不了 ≠ 通过）" % tag_err)
     seen_sym = set()
     for e in sym_entries:
         k = (e.pkg, e.symbol)
@@ -496,7 +562,7 @@ def check(repo: Path) -> list:
             continue
         # symbol 段不设 level：源码的 // Deprecated: 标记本身就是退役信号，
         # level 只在包级（packages 段）承担定级职责——两处都设反而有两个事实源。
-        if not SINCE_RE.match(e.since):
+        if not VERSION_RE.match(e.since):
             probs.append("symbols %s.%s: since %r 不是 vX.Y.Z 形态" % (k + (e.since,)))
         if not e.reason:
             probs.append("symbols %s.%s: reason 为空——退役理由必填" % k)
@@ -511,10 +577,10 @@ def check(repo: Path) -> list:
             if not m:
                 probs.append("symbols %s.%s: stdlib replacement 形态非法（要 stdlib:<小写包>.<导出符号>，如 stdlib:slices.Contains）" % k)
         else:
-            parts = split_replacement(e.replacement)
+            parts = split_replacement(e.replacement, self_module)
             if parts is None:
                 probs.append("symbols %s.%s: replacement %r 不是「%s/<包>.<导出符号>」也不带 stdlib: 前缀"
-                             % (k + (e.replacement, SELF_MODULE)))
+                             % (k + (e.replacement, self_module)))
             else:
                 rel, sym = parts
                 d2 = repo / rel
@@ -526,19 +592,37 @@ def check(repo: Path) -> list:
                         probs.append("symbols %s: 包目录 %s 的 %s 读不到——替代指向未核对（判不了 ≠ 通过）" % (e.pkg, rel, fn2))
                     if sym not in names2:
                         probs.append("symbols %s.%s: replacement 指向的符号 %s 不存在" % (k + (e.replacement,)))
-        # 符号本体必须真实存在
+        # 符号本体必须真实存在（登记与源码同处；删源码时同步删本条登记）
         names, unreadable = declared_names(repo / e.pkg)
         for fn in unreadable:
             probs.append("symbols %s: 包目录 %s 的 %s 读不到——符号存在性未核对（判不了 ≠ 通过）" % (e.pkg, e.pkg, fn))
-        if e.symbol not in names:
-            probs.append("symbols %s.%s: 符号不存在——登记必须指向真的符号" % k)
+        sym_exists = e.symbol in names
+        if not sym_exists:
+            probs.append("symbols %s.%s: 符号不存在——登记必须指向真的符号（删符号时同步删本条登记）" % k)
+        # 删除期限：remove = 承诺删除的**最晚**版本。最新顶层 tag ≥ remove 而
+        # 符号仍在 ⇒ 到期未删即违约（红）。提前删合法，但删除动作仍须走
+        # BREAKING + CHANGELOG；退出路径 = 删符号 + 删登记，不允许只改 remove 续期。
+        if not e.remove:
+            probs.append("symbols %s.%s: 缺 remove（承诺删除的最晚版本）——退役登记必须给删除期限" % k)
+        elif not VERSION_RE.match(e.remove):
+            probs.append("symbols %s.%s: remove %r 不是 vX.Y.Z 形态——删除期限必须写明确的发布版本"
+                         % (k + (e.remove,)))
+        else:
+            if VERSION_RE.match(e.since) and version_tuple(e.remove) < version_tuple(e.since):
+                probs.append("symbols %s.%s: remove %s 早于 since %s——删除期限不得早于退役起点"
+                             % (k + (e.remove, e.since)))
+            if latest is not None and sym_exists and version_tuple(latest) >= version_tuple(e.remove):
+                probs.append("symbols %s.%s: 已到/超过 remove 期限（最新顶层 tag %s ≥ %s）而符号仍在"
+                             "——到期未删即门禁红；退出路径：删除符号并同步移除本条登记"
+                             "（删除走 BREAKING + CHANGELOG），不允许只改 remove 续期"
+                             % (k + (latest, e.remove)))
     # 双向：源码里的 // Deprecated: 标记必须每处都有登记
     dep_hits, dep_unreadable = scan_deprecated_symbols(repo)
     for f in dep_unreadable:
         probs.append("symbol 退役扫描：%s 读不到——标记面未核对（判不了 ≠ 通过）" % f)
     for (pkg, sym), fn in sorted(dep_hits.items()):
         if (pkg, sym) not in seen_sym:
-            probs.append("%s/%s: 源码有 // Deprecated: 标记（%s）但 symbols 段无登记——退役必须注册移除计划（level/since/reason/replacement）" % (pkg, sym, fn))
+            probs.append("%s/%s: 源码有 // Deprecated: 标记（%s）但 symbols 段无登记——退役必须注册移除计划（since/remove/reason/replacement）" % (pkg, sym, fn))
     for (pkg, sym) in sorted(seen_sym):
         if (pkg, sym) not in dep_hits:
             probs.append("symbols %s/%s: 登记了但源码无 // Deprecated: 标记——登记与标记必须同处（先标再登）" % (pkg, sym))
@@ -546,8 +630,12 @@ def check(repo: Path) -> list:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="pkg API 生命周期门禁")
-    ap.add_argument("--repo", required=True, help="pkg 仓路径（仓根，含 api-lifecycle.yaml）")
+    ap = argparse.ArgumentParser(description="API 生命周期门禁（任意 Go 模块仓）")
+    ap.add_argument("--repo", required=True,
+                    help="Go 模块仓路径（仓根，含 api-lifecycle.yaml + go.mod）")
+    ap.add_argument("--latest-tag",
+                    help="显式声明最新顶层 tag（vX.Y.Z）——无 git/tag 环境用；"
+                         "不传则从 --repo 的 git tag 读取")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     if not repo.is_dir():
@@ -556,7 +644,14 @@ def main(argv=None) -> int:
     if not (repo / MANIFEST_NAME).exists():
         print("读不到 %s（%s）——判不了 ≠ 通过" % (MANIFEST_NAME, repo), file=sys.stderr)
         return 2
-    probs = check(repo)
+    if not read_module(repo):
+        print("读不到 go.mod 的 module 行（%s）——判不了 ≠ 通过" % repo, file=sys.stderr)
+        return 2
+    if args.latest_tag is not None and not VERSION_RE.match(args.latest_tag):
+        print("--latest-tag %r 不是 vX.Y.Z 形态——判不了 ≠ 通过" % args.latest_tag,
+              file=sys.stderr)
+        return 2
+    probs = check(repo, latest_tag=args.latest_tag)
     if not probs:
         print("✅ API 生命周期门禁通过：%s" % repo)
         return 0

@@ -25,6 +25,11 @@
 | 非 Deprecated 却带 replacement | 判红 |
 | 清单字段名拼错 | 判红 |
 | 清单 version 不是 1 | 判红 |
+| symbols 缺 remove / remove 形态非法 | 判红 |
+| remove 逾期（最新顶层 tag ≥ remove 且符号仍在） | 判红 |
+| remove 未逾期（最新顶层 tag < remove） | 判绿 |
+| remove 期限无法核对（无 tag 且未显式声明） | 判红（判不了 ≠ 通过） |
+| 通用化：replacement 的 selfModule 取自目标仓 go.mod | 指对判绿 / 指错判红 |
 | 干净态 | 判绿 |
 | 清单文件不存在 | 退出码 2（判不了 ≠ 通过） |
 
@@ -46,9 +51,10 @@ from api_lifecycle_gate import check, parse_manifest  # noqa: E402
 FAILURES = []
 
 
-def build_repo(root: Path, packages, entries, version="1"):
-    """造一个最小 pkg 仓：每个包一个 doc.go（含标记），加清单。"""
+def build_repo(root: Path, packages, entries, version="1", module="github.com/oekit/pkg"):
+    """造一个最小 pkg 仓：go.mod（selfModule 事实源）+ 每包 doc.go + 清单。"""
     root.mkdir(parents=True, exist_ok=True)
+    (root / "go.mod").write_text(f"module {module}\n\ngo 1.26\n", encoding="utf-8")
     for pkg, level in packages.items():
         d = root / pkg
         d.mkdir(parents=True, exist_ok=True)
@@ -114,6 +120,7 @@ NL = chr(10)
 def build_deprecated_repo(root: Path, replacement: str):
     """造一个只有 alpha 一个包的仓：alpha 带 Deprecated 标记 + 若干真实导出符号。"""
     root.mkdir(parents=True, exist_ok=True)
+    (root / "go.mod").write_text("module github.com/oekit/pkg\n\ngo 1.26\n", encoding="utf-8")
     d = root / "alpha"
     d.mkdir(parents=True, exist_ok=True)
     (d / "doc.go").write_text(
@@ -217,9 +224,11 @@ def main() -> int:
                        "github.com/oekit/pkg/ghost.Exported", True)
 
     # ── symbol 级 // Deprecated: 注册面（2026-11-28 治理审计）──
-    def build_sym_repo(root: Path, manifest_extra: str, with_marker: bool = True):
+    def build_sym_repo(root: Path, manifest_extra: str, with_marker: bool = True,
+                       module: str = "github.com/oekit/pkg"):
         """造 alpha 包：一个带 // Deprecated: 标记的导出符号（可选）+ 可追加的 symbols 段。"""
         root.mkdir(parents=True, exist_ok=True)
+        (root / "go.mod").write_text(f"module {module}\n\ngo 1.26\n", encoding="utf-8")
         d = root / "alpha"
         d.mkdir(parents=True, exist_ok=True)
         (d / "doc.go").write_text(
@@ -244,13 +253,14 @@ def main() -> int:
         (root / "api-lifecycle.yaml").write_text(manifest, encoding="utf-8")
         return root
 
-    def expect_sym(name, manifest_extra, with_marker, want_red, mutate=None):
+    def expect_sym(name, manifest_extra, with_marker, want_red, mutate=None,
+                   latest_tag="v0.1.0", module="github.com/oekit/pkg"):
         tmp = Path(tempfile.mkdtemp(prefix="apilife_"))
         try:
-            repo = build_sym_repo(tmp / "pkg", manifest_extra, with_marker)
+            repo = build_sym_repo(tmp / "pkg", manifest_extra, with_marker, module=module)
             if mutate:
                 mutate(repo)
-            probs = check(repo)
+            probs = check(repo, latest_tag=latest_tag)
             if want_red and not probs:
                 FAILURES.append(f"{name}: 期望判红，实际判绿")
                 print(f"  ✗ {name}: 期望判红，实际判绿")
@@ -267,6 +277,7 @@ def main() -> int:
               + "  - pkg: alpha" + NL
               + "    symbol: OldWay" + NL
               + "    since: v0.2.0" + NL
+              + "    remove: v0.9.0" + NL
               + "    reason: 已迁移到 NewWay（测试用）" + NL
               + "    replacement: github.com/oekit/pkg/alpha.NewWay" + NL)
 
@@ -297,6 +308,34 @@ def main() -> int:
                True, True)
     expect_sym("symbol 幽灵包登记（判红）",
                SYM_OK.replace("- pkg: alpha", "- pkg: ghost"),
+               True, True)
+
+    # ── remove 删除期限（承诺删除的最晚版本）──
+    expect_sym("remove 逾期（最新 tag ≥ remove 且符号仍在）判红",
+               SYM_OK, True, True, latest_tag="v0.9.0")
+    expect_sym("remove 未逾期（最新 tag < remove）判绿",
+               SYM_OK, True, False, latest_tag="v0.8.9")
+    expect_sym("缺 remove（判红——退役登记必须给删除期限）",
+               SYM_OK.replace("    remove: v0.9.0" + NL, ""),
+               True, True)
+    expect_sym("remove 形态非法（判红）",
+               SYM_OK.replace("remove: v0.9.0", "remove: 0.9"),
+               True, True)
+    expect_sym("remove 早于 since（判红——期限不得早于退役起点）",
+               SYM_OK.replace("since: v0.2.0", "since: v0.5.0")
+                     .replace("remove: v0.9.0", "remove: v0.3.0"),
+               True, True, latest_tag="v0.1.0")
+    expect_sym("remove 期限无法核对（非 git 仓且未声明最新 tag）判红",
+               SYM_OK, True, True, latest_tag=None)
+
+    # ── 通用化：selfModule 取自目标仓 go.mod，replacement 判据随仓变化 ──
+    expect_sym("通用化：replacement 落在目标仓 module 下（判绿）",
+               SYM_OK.replace("github.com/oekit/pkg/alpha.NewWay",
+                              "example.com/acme/lib/alpha.NewWay"),
+               True, False, module="example.com/acme/lib")
+    expect_sym("通用化：replacement 指到别的 module（判红）",
+               SYM_OK.replace("github.com/oekit/pkg/alpha.NewWay",
+                              "example.com/acme/lib/alpha.NewWay"),
                True, True)
 
     # 清单不存在 ⇒ 退出码 2（判不了 ≠ 通过）
