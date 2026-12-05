@@ -202,6 +202,8 @@ jobs:
         run: python3 scripts/code_pattern_gate_selftest.py
       - name: 根模块第三方依赖棘轮自测（新增判红/删除残留 ⚠/heavy-watch 跟踪单/嵌套不扫/基线损坏判不了即红 + 变异自证）
         run: python3 scripts/root_dep_gate_selftest.py
+      - name: 矩阵域归属判定自测（外来 org 克隆不进计数/真幽灵仍判红/改名前克隆归现名 + 变异自证——#396）
+        run: python3 scripts/matrix_scope_selftest.py
       - name: 自测接线漂移门禁（自测文件集合 == workflow 调用集合，漏接必红——#260）
         run: python3 scripts/selftest_wiring_check.py
       - name: 自测接线漂移门禁·变异自证（合成漏接/幽灵引用/目录缺失 ⇒ 必须红）

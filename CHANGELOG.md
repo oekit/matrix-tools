@@ -4,6 +4,19 @@ oekit 模块矩阵的自动化工具：生成器 + 全量审计 + 定时巡检�
 本仓此前无版本化（工具仓，随用随改）；v0.1.0 起建立版本记录，
 以便回执类流程能指向「哪个版本落地了哪次变更」。
 
+## [v0.4.0] — 2026-12-06
+
+- fix(#395): 棘轮基线残留 6 条清理——`scripts/root_dep_baseline.json` 删 hertz 5 条（bytedance/gopkg、hertz-contrib/obs-opentelemetry/tracing、hertz-contrib/tracer、opentracing/opentracing-go、vmihailenco/msgpack/v5）+ kitex 1 条（nacos-group/nacos-sdk-go/v2）。这 6 条登记着**远端根 go.mod 里已不存在**的依赖 ⇒ 那些本该被棘轮拦下的重依赖**加回根 go.mod 不判红**（实测：加回 msgpack/opentracing/nacos 三条 ⇒ new=[] rc=0；对照组加回 uuid ⇒ rc=1 ⇒ 夹具有牙齿，是基线残留构成永久豁免）。hertz#430 / kitex#376 两张挂账单的工作早已闭环，**豁免面没闭环**
+- feat(#395): 残留从「只 ⚠」升级为**可判红**的面——`root_dep_gate` 新增观察期（`STALE_GRACE_DAYS=14`，基线可写 `stale_grace_days` 覆盖）：残留条目留在基线里 = 那些重依赖被永久豁免 ⇒ 燃尽即删，超期不删即红。此前 `stale` 只进报告不进退出码（脚本 `:196` 判据 `1 if (unreadable or new) else 0`）⇒ 提案 2 落地
+- fix(#395): 首次发现日的来源改为**可推导**——`stale_first_seen()` 优先读基线 `stale_since` 手工登记，缺省则用 `git log -S<模块> -- go.mod` 推**根 go.mod 移除该依赖的提交日**。此前「未登记 ⇒ 从今天起算」= 观察期**永远不触发**（判据没有牙齿）；现在读不到才落 `stale_undetermined`（明确标注「未核对」，不静默放过、也不假红）
+- fix(#395): `stale_overdue` **接进审计退出码**——`audit.py` 此前只把 `unreadable`/`new` 收进 issues，残留超期仅打印 ⇒ 「有牙齿」的判据在真实链路上**接不进门禁**（判据写了但门禁不红 = 没有牙齿）。判红项改走单一出口 `root_dep_gate.audit_issues()`
+- fix(#395): `root_dep_gate` 的 standalone 跑法改为**按归属**取仓（`matrix_scope.canonical_matrix_dirs`）——共享多 org 工作区下逐目录扫会把外来克隆的第三方依赖全判成新增（实测 200+ 条假红）
+- test(#395): `root_dep_gate_selftest.py` 扩到 T1–T16（新增 T10–T13 残留观察期三态 + 变异自证、T14 首次发现日 git 推导、T15/T16 `audit_issues` 单出口 + 变异自证），实跑 26 项全绿
+- fix(#396): audit 站点口径面的**归属过滤**——新增 `scripts/matrix_scope.py`（归属判定的单源）：按 origin 判定「哪些仓属于 oekit 矩阵域」，外来 org 克隆（oagentkit 13 仓 / yi-nology 若干）与读不到 origin 的第三方 tarball **不进计数、不判幽灵根**；**本 org 未登记的目录仍判红**（过滤只放过外来 org，不放过真幽灵）；改名前残留克隆（kitx → authx）按 `KNOWN_STALE_CLONES` 归现名并按现名去重。此前 `gen_tables.count_units` 与 `verify_site_copy.check_ghost_roots` 把 `MATRIX_BASE` 整个目录当矩阵目录用 ⇒ 共享工作区本地必红 30 项假漂移（11 项站点计数 + 19 项幽灵根），而 CI 只 clone 矩阵仓 ⇒ **同一份真相两种环境两个结论**
+- fix(#396): 无 origin 目录（第三方 Gitea tarball，如 `bianque`）改按 `go.mod` 的 `module` 行判归属——提案 2 点明的已知缺口（不能按 origin 判，否则被误判成幽灵根）
+- test(#396): 新增 `scripts/matrix_scope_selftest.py`（S1–S12 + 2 条变异自证，含真幽灵夹具仍判红、外来 org 不红、改名前克隆归现名、`canonical_matrix_dirs` 三态），接线进 `audit.yml` selftest job
+- fix(#399): 站点「N 合 1」声明的**兜底归属**——`verify_site_copy.check_subpackage_counts` 在「同行无模块提及」且**全文范围内只有一个模块声明了「N 合 1」**时，把该声明归给唯一候选模块并纳入校验；候选不唯一时自动退回「未判定」（只记账不判红，猜错比不判更糟）。此前 `README.md:54` 的「39 合 1」（代码块注释行）永远不受保护——变异自证坐实：改成 41 仍 rc=0（假绿），而同行有 `[pkg]` 提及的第 49 行改成 41 ⇒ rc=1
+- test(#399): `verify_site_copy_selftest.py` 改 V10 语义（候选不唯一时才不判红）+ 新增 V11a/V11b/V11c + M3 变异自证
 ## [v0.3.0] — 2026-11-23
 
 - feat: 子包口径的**提取层**（`scripts/subpkg_claims.py`）——「某模块有多少公开子包」这件事**只算一次**：DESC 声明面 + 仓内真实目录两路合成「数字 + 出处」；判定层（`desc_count_selftest.py` / `verify_site_copy.py`）只比对、不自己算 ⇒ 两张脸不可能各算各的（与 oagentkit 侧同形）

@@ -45,6 +45,10 @@ def count_units(repos_dir: str | None = None) -> dict:
       根矩阵模块数 = len(MODULES)（站点文案用这个，与「矩阵总览」表同口径）
       根 go.mod 数  = 24 或 25（23 矩阵模块 + 门面 BOM 仓 oekit；完整工作区
                      另有矩阵外根仓 kitex-examples，见 matrix.NON_MATRIX_ROOTS）
+                     ⚠️ matrix-tools#396：**只统计属于本矩阵域的仓**（按 origin
+                     归属判定，见 scripts/matrix_scope.py）⇒ 共享多 org 工作区里
+                     的外来克隆（oagentkit / yi-nology 的仓）不再计入；
+                     改名前残留克隆（kitx → authx）按现名去重，不多算一个根模块。
       嵌套模块数    = 12（快照，真相源=verify_release_units.release_unit_count()）（仓根以下任意深度的 go.mod，各自独立发版）
       发版单元总数 = 36（快照，真相源=verify_release_units.release_unit_count()）
                      （伞仓有自己的 tag 与 GitHub Release，v0.1.11 等——下游
@@ -61,8 +65,26 @@ def count_units(repos_dir: str | None = None) -> dict:
     if not repos_dir:
         return counts
     from pathlib import Path
+    from matrix_scope import scoped_root_dirs, scoped_name
     base = Path(repos_dir).resolve()
-    roots = [p for p in sorted(base.iterdir()) if p.is_dir() and (p / "go.mod").is_file()]
+    # 按**现名**去重（matrix-tools#396）：同一仓在工作区里可能同时留着改名前后的
+    # 两个目录（kitx → authx）⇒ 不去重会多算一个根模块。
+    _seen_names: set[str] = set()
+    _roots: list[Path] = []
+    for _p in scoped_root_dirs(base):
+        _n = scoped_name(_p)
+        if _n in _seen_names:
+            continue
+        _seen_names.add(_n)
+        _roots.append(_p)
+    roots = _roots
+    # 伞仓数从**文件系统扫出的** root_gomods 里数出来，不写死常量——
+    # 保持 count_units 的「独立 oracle」性质（只看文件系统，不看任何生成物）。
+    # ⚠️ 不能简单用 root_gomods - matrix_modules（matrix-tools#339 实测：完整
+    # 工作区里的矩阵外根仓 kitex-examples 会被当成第 2 个伞仓 ⇒ release_units
+    # 37≠36 假红；CI 克隆不含它所以一直侥幸绿）。矩阵外已知根仓显式排除。
+    # ⚠️ 改名前残留克隆（kitx → authx，matrix-tools#396）按**现名**去重：
+    # 同一仓在工作区里可能同时留着改名前后的两个目录 ⇒ 不去重会多算一个伞仓。
     # 嵌套模块 = 仓根**以下**任意深度的 go.mod（Go 的子目录模块规则允许多层路径，
     # 如 kitex/observability/tracing/instrumentation/kitexotel）⇒ 必须递归扫，
     # 只扫「仓根下一层」会漏数多层嵌套模块（实测：kitex v0.7.0 拆出多层嵌套模块
@@ -90,7 +112,7 @@ def count_units(repos_dir: str | None = None) -> dict:
     # 工作区里的矩阵外根仓 kitex-examples 会被当成第 2 个伞仓 ⇒ release_units
     # 37≠36 假红；CI 克隆不含它所以一直侥幸绿）。矩阵外已知根仓显式排除。
     _known = set(MODULES) | set(NON_MATRIX_ROOTS)
-    bom_units = sum(1 for p in roots if p.name not in _known)
+    bom_units = sum(1 for p in roots if scoped_name(p) not in _known)
     counts["release_units"] = counts["matrix_modules"] + nested + bom_units
     return counts
 
