@@ -159,16 +159,32 @@ def parse_manifest(path: Path):
 
 
 def discover_packages(root: Path) -> list:
-    """枚举全部生产包目录（相对路径，/ 分隔，字典序）。
+    """枚举本模块的全部生产包目录（相对路径，/ 分隔，字典序）。
 
     口径：每个**含生产 .go 文件**的目录都算（含 internal/、嵌套子包）。
     排除 testdata/vendor 等非源码目录与 .git。
+
+    ★ 两条 module 边界规则（matrix-tools#397，logx 接入时补齐）：
+
+    1. **根包算一个包**（相对路径 "."）：此前 rel == "." 被 continue 掉 ⇒
+       一个仓的**根包**（Go 模块的根目录就是包）从来没进过清单覆盖面。
+       而根包往往是消费面最大的那个（实测 logx 根包 31 个跨 org 消费仓、
+       339 处 import；子包 hertzlog 只有 1 个消费仓）⇒ 跳过根包 = 
+       「承诺面最大的那半边没承诺」。
+
+    2. **嵌套模块（自带 go.mod 的子目录）不计入本模块**：Go 的嵌套模块是
+       **独立的模块**（自己的 module 路径、自己的 tag 线、自己的发版节奏）——
+       把它的包当本模块的包登记，等于给一个不属于本模块的 import 路径写
+       兼容承诺。⇒ 嵌套模块各自成册（自己的 api-lifecycle.yaml + 自己的
+       门禁调用），本模块的清单不收它的包。
     """
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         rel = Path(dirpath).relative_to(root).as_posix()
-        if rel == ".":
+        if rel != "." and (Path(dirpath) / "go.mod").is_file():
+            # 嵌套模块 = 独立模块 ⇒ 本模块不收它的包（且不再往里走）
+            dirnames[:] = []
             continue
         if any(f.endswith(".go") and not f.endswith("_test.go") for f in filenames):
             out.append(rel)
@@ -271,11 +287,17 @@ def split_replacement(repl, self_module: str):
         return None
     import_path = repl[:i]
     name = repl[i + 1:]
-    if not import_path.startswith(self_module + "/"):
-        return None
     head = name[:1]
     if not head.isalpha() or not head.isupper():
         return None  # 导出符号：首字母大写（未导出 / 下划线开头一律不算）
+    # ★ 根包符号（matrix-tools#397，logx 接入时补齐）：根包的 import 路径
+    #   **就是 module 路径本身**（没有「module/子包」这一层）——
+    #   `github.com/oekit/logx.Info` 指向根包的 Info，不是某个子包的。
+    #   ⇒ 根包符号的 rel 是 ""（空），由调用方按「仓根目录」解释。
+    if import_path == self_module:
+        return "", name
+    if not import_path.startswith(self_module + "/"):
+        return None
     rel = import_path[len(self_module) + 1:]
     if not rel or ".." in rel:
         return None
