@@ -1,9 +1,11 @@
 {
   "_readme": [
     "根模块直接第三方 require 棘轮基线（matrix-tools#372，root_dep_gate 消费）。",
-    "键=仓，值=该仓根 go.mod 当前的直接第三方模块路径集合（快照于 2026-12-02）。",
+    "键=仓，值=该仓根 go.mod 当前的直接第三方模块路径集合（快照于 2026-12-06 清理残留后）。",
     "新增不在基线的直接第三方 require = audit ❌（重依赖应拆嵌套模块；确属根定位",
-    "必需则登记本基线并写理由）。依赖删除后残留条目只 ⚠，燃尽即删。",
+    "必需则登记本基线并写理由）。依赖删除后残留条目会**判红**（matrix-tools#395：",
+    "残留条目留在基线里 = 那些重依赖被永久豁免、加回根 go.mod 不判红）⇒",
+    "删依赖的同时必须删基线条目（燃尽即删）；观察期见 stale_grace_days。",
     "再生成：python3 -c \"...direct_third_party 快照...\"（见 root_dep_gate.py docstring）。"
   ],
   "repos": {
@@ -39,14 +41,9 @@
       "gorm.io/gorm"
     ],
     "hertz": [
-      "github.com/bytedance/gopkg",
       "github.com/cloudwego/hertz",
-      "github.com/hertz-contrib/obs-opentelemetry/tracing",
-      "github.com/hertz-contrib/tracer",
-      "github.com/opentracing/opentracing-go",
       "github.com/prometheus/client_golang",
       "github.com/prometheus/client_model",
-      "github.com/vmihailenco/msgpack/v5",
       "google.golang.org/genproto"
     ],
     "httpx": [
@@ -67,7 +64,6 @@
       "github.com/cloudwego/kitex",
       "github.com/kitex-contrib/monitor-prometheus",
       "github.com/kitex-contrib/resolver-dns",
-      "github.com/nacos-group/nacos-sdk-go/v2",
       "github.com/prometheus/client_golang"
     ],
     "logx": [],

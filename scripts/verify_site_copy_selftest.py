@@ -16,12 +16,18 @@ deps.json 是 .json（scan_site_files 只收 .md/.txt）、deps-table 是「行�
   V8  站点手写面的「N 合 1」数字过期 ⇒ 必须点名（2026-11-23 补：站点 CI 只有
       VitePress 构建 + 死链检查，这类数字过期此前无人拦）；
   V9  站点**漏写**该模块的「N 合 1」声明 ⇒ 也必须红（漏写同样是漂移）；
-  V10 「N 合 1」在同行找不到模块提及 ⇒ **只记账不判红**（主语不确定 ⇒ 判红是假红；
-      本仓既有判据对泛用行文也是「跳过而非误报」），但**不许静默**。
+  V10 「N 合 1」在同行找不到模块提及 ⇒ **候选模块不唯一时只记账不判红**
+      （主语不确定 ⇒ 判红是假红；本仓既有判据对泛用行文也是「跳过而非误报」），
+      但**不许静默**。
+  V11 「N 合 1」在同行找不到模块提及、但**全文只有一个模块声明「N 合 1」** ⇒
+      **兜底归属到它并纳入校验**（matrix-tools#399：此前这类声明是校验盲区——
+      改数字不红、退出码 0 ⇒ 兜底规则给了它牙齿）。
   M   **变异自证**：把「集合相等」换成「只查存在性」（删掉 missing 分支）⇒
       V2 必须从红转绿——证明原判据真的在比集合，而不是「只看站点里有的」。
   M2  **变异自证**（子包口径）：把「数字 ≠ 事实」的分支短路 ⇒ V8b 必须从红转绿
       ——证明包数判据真的在比数字，而不是「看到了就算过」。
+  M3  **变异自证**（兜底归属，#399）：把「唯一候选 ⇒ 兜底归属」短路 ⇒ V11a 必须从红转绿
+      ——证明兜底归属这条规则真的在起作用，不是「看到了就算过」。
 
 **无副作用、不联网**：站点仓用临时目录合成夹具，期望值来自 matrix.py 登记表。
 
@@ -63,7 +69,8 @@ def make_site(root: Path, *, units: set[str] | None = None,
               with_deps_json: bool = True,
               with_nested_section: bool = True,
               subpkg_claim: int | None = None,
-              unowned_claim: int | None = None) -> Path:
+              unowned_claim: int | None = None,
+              extra_subpkg_claims: dict[str, int] | None = None) -> Path:
     """合成站点仓夹具：deps.json + getting-started.md(deps-table) + llms.txt。"""
     docs = root / "docs"
     (docs / "public").mkdir(parents=True)
@@ -99,6 +106,10 @@ def make_site(root: Path, *, units: set[str] | None = None,
     if subpkg_claim is not None:
         # 带模块链接的「N 合 1」声明（站点清单行的标准形态）
         llms.append(f"- [pkg](https://github.com/oekit/pkg): {subpkg_claim} 合 1 微工具集")
+    if extra_subpkg_claims:
+        # 第二个声明方（用于验「候选不唯一 ⇒ 未归属声明退回只记账」）
+        for mod, n in extra_subpkg_claims.items():
+            llms.append(f"- [{mod}](https://github.com/oekit/{mod}): {n} 合 1 子包集")
     if unowned_claim is not None:
         # 同行**没有**模块提及的声明（主语不确定 ⇒ 只能记账，不能判红）
         llms.append(f"- 微工具集（{unowned_claim} 合 1，零第三方依赖）")
@@ -130,6 +141,13 @@ def main() -> int:
         assert anchor2 in src, "变异锚点不存在（check_subpackage_counts 的数字比对分支被改了？）"
         mut_src = mut_src.replace(anchor2,
                                   "                if False and num != t[\"expected\"]:", 1)
+        # M3（#399）：短掉「唯一候选 ⇒ 兜底归属」⇒ V11a 必须从红转绿
+        anchor3 = "                    mod = _unique_candidate"
+        assert anchor3 in src, "变异锚点不存在（兜底归属那行被改了？）"
+        mut_src = mut_src.replace(
+            anchor3,
+            "                    undecided.append(f\"{where} 「{num} 合 1」（变异：兜底归属被短路）\")\n"
+            "                    continue", 1)
         import importlib.util
         import types
         tmp = Path(tempfile.mkdtemp()) / "vsc_mutated.py"
@@ -218,13 +236,32 @@ def main() -> int:
         check(any("没写" in x and "pkg" in x for x in p9),
               f"V9: 漏写声明必须被点名（实得 {p9}）")
 
-        # V10：无法归属的声明 ⇒ 只记账不判红（假红是门禁的头号死法）
-        # 夹具同时带**正确的 pkg 声明**：否则「漏写」那条判据会先红（那是 V9 的事），
-        # 这里要验的是「未归属的那条声明本身不被判红」。
-        site10 = make_site(Path(td) / "s10", subpkg_claim=38, unowned_claim=23)
-        p10, u10 = vsc_mod.check_subpackage_counts(site10, truth8)
-        check(not p10, f"V10: 未归属声明不许判红（实得 {p10}）")
+        # V10：无法归属的声明、且**候选模块不唯一** ⇒ 只记账不判红
+        # （假红是门禁的头号死法）。夹具同时带**正确的 pkg 声明**：否则「漏写」
+        # 那条判据会先红（那是 V9 的事），这里要验的是「未归属的那条声明本身不被判红」。
+        # ⚠️ truth 夹具此刻**只有一个候选模块**（pkg）⇒ 兜底归属会生效 ⇒
+        # 这里必须给**两个**候选模块才能验「候选不唯一 ⇒ 仍不判红」这一路。
+        truth_two = dict(truth8)
+        truth_two["logx"] = {"expected": 5, "source": "自测夹具",
+                             "declared_n": 5, "actual_n": 5, "names": set()}
+        site10 = make_site(Path(td) / "s10", subpkg_claim=38, unowned_claim=23,
+                            extra_subpkg_claims={"logx": 5})
+        p10, u10 = vsc_mod.check_subpackage_counts(site10, truth_two)
+        check(not p10, f"V10: 候选不唯一时未归属声明不许判红（实得 {p10}）")
         check(any("未判定" in x for x in u10), f"V10: 未归属声明必须记账（实得 {u10}）")
+
+        # V11：候选模块**唯一** ⇒ 兜底归属生效 ⇒ 未归属声明纳入校验（#399）
+        #   V11a 数字错 ⇒ 判红（改那个数字就会红 ⇒ 盲区被堵）
+        site11 = make_site(Path(td) / "s11", subpkg_claim=38, unowned_claim=23)
+        p11, u11 = vsc_mod.check_subpackage_counts(site11, truth8)
+        check(any("23 合 1" in x and "pkg" in x for x in p11),
+              f"V11a: 唯一候选时未归属声明必须被兜底归属并判红（实得 {p11}）")
+        check(not any("未判定" in x for x in u11),
+              f"V11b: 兜底归属后不再记为未判定（实得 {u11}）")
+        #   V11c 数字对 ⇒ 不红（兜底不是「见谁判谁」）
+        site11b = make_site(Path(td) / "s11b", subpkg_claim=38, unowned_claim=38)
+        p11b, _u11b = vsc_mod.check_subpackage_counts(site11b, truth8)
+        check(not p11b, f"V11c: 兜底归属后数字正确不许判红（实得 {p11b}）")
 
     if mutate:
         # 变异下的期望：V2（缺单元）从红转绿，其余照旧
@@ -238,14 +275,21 @@ def main() -> int:
         truth_m = subpkg_fixture_truth()
         site_bad_num = make_site(Path(tempfile.mkdtemp()) / "mbn", subpkg_claim=23)
         caught_num = bool(vsc_mod.check_subpackage_counts(site_bad_num, truth_m)[0])
-        if ok_clean and not caught and not caught_num:
+        # M3：兜底归属被短路 ⇒ V11a（唯一候选时的未归属声明应判红）必须转绿
+        site_m3 = make_site(Path(tempfile.mkdtemp()) / "m3", subpkg_claim=38,
+                            unowned_claim=23)
+        caught_m3 = bool(vsc_mod.check_subpackage_counts(site_m3, truth_m)[0])
+        if ok_clean and not caught and not caught_num and not caught_m3:
             print(f"✓ 变异「只查存在性」生效：缺单元（{dropped}）不再被点名"
                   f" ⇒ 证明原判据真的在比集合（存在性检查抓不住『缺』）")
             print("✓ 变异「数字比对被短路」生效：过期包数不再被点名"
                   " ⇒ 证明子包判据真的在比数字（不是「看到了就算过」）")
+            print("✓ 变异「兜底归属被短路」生效：唯一候选时的未归属声明不再判红"
+                  " ⇒ 证明兜底归属规则真的在起作用（#399）")
             return 0
-        print(f"✗ 变异自证失败：ok_clean={ok_clean} caught={caught} caught_num={caught_num}"
-              f" —— 变异后 V2 与 V8b 必须转绿、V1 必须仍绿")
+        print(f"✗ 变异自证失败：ok_clean={ok_clean} caught={caught} "
+              f"caught_num={caught_num} caught_m3={caught_m3}"
+              f" —— 变异后 V2 / V8b / V11a 必须转绿、V1 必须仍绿")
         return 1
 
     if FAILURES:

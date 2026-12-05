@@ -225,16 +225,27 @@ def check_subpackage_counts(site: Path, truth_map: dict[str, dict]) -> tuple[lis
     返回 (问题, 未归属声明)：
       - **问题**（判红）：站点写了 N 而 N ≠ 事实；真相源声明了「N 合 1」的模块
         而站点**没写**（漏写也是漂移）。
-      - **未归属声明**（只记账，不判红）：同一行找不到可归属的模块提及。
-        这类句子的**主语本身就不确定**（如代码块注释「# 微工具集（38 合 1…）」）
-        ⇒ 判红是**假红**（本仓既有判据对泛用行文也是「跳过而非误报」，
-        见 _MATRIX_CTX）。但**不许静默**：照样列进报告，让人看得见。
+      - **未归属声明**（只记账，不判红）：同一行找不到可归属的模块提及，
+        且**兜底归属不成立**（见下）。
+
+    兜底归属（matrix-tools#399）
+    --------------------------
+    同行无模块提及的「N 合 1」此前**永远不受保护**——改数字不红、退出码 0
+    （实测：站点 README 的代码块注释行「# 微工具集（39 合 1…）」是唯一一处
+    裸声明，改成 41 仍判绿 ⇒ 校验盲区）。
+    ⇒ 兜底规则：**全文范围内只有一个模块声明了「N 合 1」**时（当前只有 pkg），
+    该声明归给这个唯一候选模块并纳入校验。
+    ⇒ **候选不唯一时自动退回「未判定」**（只记账不判红）——猜错 = 判红在错误的
+    模块上，比不判更糟（主语不确定 ⇒ 判红是假红，门禁的头号死法）。
+    ⇒ 这个规则是**有牙齿的**：兜底归属生效后，改那个数字就会判红。
 
     双向都判：数字错 ⇒ 红；声明缺 ⇒ 红。
     """
     problems: list[str] = []
     undecided: list[str] = []
     seen: dict[str, list[str]] = {}
+    # 兜底候选：声明了「N 合 1」的模块（真相源口径）。唯一 ⇒ 可作兜底归属。
+    _unique_candidate = next(iter(truth_map)) if len(truth_map) == 1 else None
     for f in scan_site_files(site):
         text = f.read_text(encoding="utf-8", errors="ignore")
         for i, line in enumerate(text.splitlines(), 1):
@@ -243,8 +254,11 @@ def check_subpackage_counts(site: Path, truth_map: dict[str, dict]) -> tuple[lis
                 where = f"{f.relative_to(site)}:{i}"
                 mod = _module_of_claim(line, m.start(), m.end())
                 if mod is None:
-                    undecided.append(f"{where} 「{num} 合 1」（同行无模块提及 ⇒ 未判定）")
-                    continue
+                    if _unique_candidate is None:
+                        undecided.append(f"{where} 「{num} 合 1」（同行无模块提及 ⇒ 未判定）")
+                        continue
+                    # 兜底归属：唯一候选模块（#399）——纳入校验，不再是盲区
+                    mod = _unique_candidate
                 t = truth_map.get(mod)
                 if t is None:
                     problems.append(
@@ -270,13 +284,20 @@ def check_ghost_roots(repos_dir: Path, counts: dict) -> list[str]:
     豁免 `matrix.NON_MATRIX_ROOTS`（matrix-tools#339）：矩阵外**已知**根仓
     （kitex-examples——11-23 有意移出示例仓）不是幽灵；不豁免的话本地全量
     工作区必红，而 CI 克隆不含它一直侥幸绿，判据只在一半环境成立。
+
+    ⚠️ **按归属过滤**（matrix-tools#396）：共享工作区里同时躺着 oagentkit /
+    yi-nology 的克隆 ⇒ 那些目录**不是** oekit 矩阵的幽灵根。
+    ⇒ 判据从「BASE 下有什么目录」改成「**哪些仓属于 oekit 矩阵**」
+    （见 scripts/matrix_scope.py：按 origin 归属判定）。
+    ⇒ 外 org 的克隆不进 root_gomods、不进幽灵根判定；**本 org 未登记的目录仍判红**。
     """
     from matrix import NON_MATRIX_ROOTS  # noqa: F811  局部导入避免顶层循环
+    from matrix_scope import scoped_root_dirs, scoped_name
     problems: list[str] = []
-    for p in sorted(repos_dir.iterdir()):
-        if not p.is_dir() or not (p / "go.mod").is_file():
-            continue
-        if p.name in MODULES or p.name == BOM_REPO or p.name in NON_MATRIX_ROOTS:
+    for p in scoped_root_dirs(repos_dir):
+        # 改名前残留克隆（kitx → authx）按**现名**判定归属（matrix-tools#396）
+        name = scoped_name(p)
+        if name in MODULES or name == BOM_REPO or name in NON_MATRIX_ROOTS:
             continue
         problems.append(f"{p.name}/ 有根 go.mod 但不在矩阵 MODULES 里"
                         f"（矩阵外的幽灵根模块；{_fmt_counts(counts)}）")

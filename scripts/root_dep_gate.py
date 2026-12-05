@@ -23,8 +23,10 @@ scripts/root_dep_baseline.json 登记各仓根 go.mod 当前的直接第三方 r
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
+import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +35,17 @@ HERE = Path(__file__).resolve().parent
 BASELINE_PATH = HERE / "root_dep_baseline.json"
 
 OEKIT_PREFIX = "github.com/oekit/"
+
+# 残留条目的观察期（天）——matrix-tools#395。
+#
+# 为什么要有观察期而不是「删了依赖立刻判红」：基线清理要与依赖删除**同步**，
+# 但删依赖的 PR 与清基线的 PR 落在不同仓（矩阵仓 vs 治理仓 matrix-tools）⇒
+# 短暂不一致是常态，观察期给这段窗口留出余地。
+#
+# 为什么观察期到了必须判红：残留条目留在基线里 = 那些重依赖被**永久豁免**
+# （实测：把 hertz 的 msgpack / opentracing 加回根 go.mod，棘轮不判红——因为它们
+# 已从根 go.mod 删除，却仍躺在基线里）⇒ 燃尽即删，且超期不删就红。
+STALE_GRACE_DAYS = 14
 
 # 已知重依赖树模式（⚠ 观察级；命中基线条目即报，供燃尽跟踪）。
 # 每条带 tracking issue——⚠ 的出口是挂账单燃尽，不是门禁红。
@@ -55,12 +68,19 @@ class ScanResult:
     unreadable: list[str] = field(default_factory=list)
     new: list[str] = field(default_factory=list)      # "repo: module（新增直接第三方依赖）"
     stale: list[str] = field(default_factory=list)    # 基线残留（依赖已删）
+    stale_overdue: list[str] = field(default_factory=list)  # 残留且已超观察期（判红）
+    stale_undetermined: list[str] = field(default_factory=list)  # 残留但首次发现日不可考
     heavy_watch: list[str] = field(default_factory=list)
     total: int = 0
     by_repo: Counter = field(default_factory=Counter)
 
 
 def load_baseline(path: Path | None = None) -> dict[str, list[str]]:
+    """读基线 ⇒ repos 段（仓 → 直接第三方模块路径列表）。
+
+    另读可选的 stale_grace_days（残留观察期，天）与 stale_since（残留首次发现日）。
+    缺省值：观察期 = STALE_GRACE_DAYS；未记日期的残留按「首次发现 = 今日」起算。
+    """
     p = Path(path) if path else BASELINE_PATH
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -75,6 +95,32 @@ def load_baseline(path: Path | None = None) -> dict[str, list[str]]:
         if not isinstance(mods, list) or not all(isinstance(m, str) for m in mods):
             raise BaselineError(f"基线 repos.{repo} 不是字符串列表：{p}")
     return repos
+
+
+def stale_grace_days(path: Path | None = None) -> int:
+    """残留观察期（天）。基线里可写 stale_grace_days 覆盖默认。"""
+    p = Path(path) if path else BASELINE_PATH
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return STALE_GRACE_DAYS
+    v = data.get("stale_grace_days")
+    if isinstance(v, int) and v >= 0:
+        return v
+    return STALE_GRACE_DAYS
+
+
+def stale_since_map(path: Path | None = None) -> dict[str, str]:
+    """残留首次发现日 ⇒ {"repo: module": "YYYY-MM-DD"}。未登记 ⇒ 空。"""
+    p = Path(path) if path else BASELINE_PATH
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    m = data.get("stale_since")
+    if not isinstance(m, dict):
+        return {}
+    return {k: v for k, v in m.items() if isinstance(v, str)}
 
 
 def direct_third_party(root_go_mod: Path) -> list[str] | None:
@@ -158,8 +204,67 @@ def apply_baseline_stale(snapshot: dict[str, list[str]],
     return stale
 
 
-def run(base: Path, repos: list[str], baseline_path: Path | None = None) -> ScanResult:
-    """audit 入口：扫描 + 基线比对（同 code_pattern_gate.run 形态）。"""
+def _git_removal_date(base: Path, repo: str, module: str) -> str | None:
+    """这个依赖从该仓**根 go.mod** 里被移除是哪天（git 历史事实）。
+
+    这是「残留首次发现日」的**可推导**来源：残留条目的本质是「依赖已删、
+    基线没跟上」，而「依赖何时被删」在 git 历史里有确定答案 ⇒ 不必靠人手工
+    登记 stale_since，观察期才有牙齿（否则「未登记 ⇒ 从今天起算」= 永不起算）。
+    读不到（仓不是 git 仓 / 历史里根本没出现过该依赖 / 浅克隆）⇒ 返回 None，
+    由调用方按「判不了」处理（明确标注，不静默放过）。
+    """
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(Path(base) / repo), "log", "-1",
+             "--format=%cs", "-S", module, "--", "go.mod"],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    lines = [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+    if not lines:
+        return None
+    try:
+        datetime.date.fromisoformat(lines[0])
+    except ValueError:
+        return None
+    return lines[0]
+
+
+def stale_first_seen(base: Path, repo: str, module: str,
+                     since_map: dict[str, str]) -> tuple[str | None, str]:
+    """残留首次发现日 ⇒ (日期, 来源说明)。取不到返回 (None, 原因)。"""
+    key = f"{repo}: {module}"
+    if key in since_map:
+        return since_map[key], "基线登记（stale_since）"
+    d = _git_removal_date(base, repo, module)
+    if d:
+        return d, "git 历史（根 go.mod 移除该依赖的提交日）"
+    return None, "不可考（无 stale_since 登记，且 git 历史读不到移除日）"
+
+
+def audit_issues(result: ScanResult) -> list[str]:
+    """判红清单：unreadable / new / stale_overdue。
+
+    **单一出口**（matrix-tools#395 续）：audit.py 必须经由本函数取判红项——
+    此前它只把 unreadable 与 new 收进 issues，stale_overdue 仅打印 ⇒
+    新判据「有牙齿」却**接不进退出码**（判据写了但门禁不红 = 没有牙齿）。
+    """
+    probs: list[str] = []
+    probs.extend(result.unreadable)
+    probs.extend(result.new)
+    probs.extend(result.stale_overdue)
+    return probs
+
+
+def run(base: Path, repos: list[str], baseline_path: Path | None = None,
+        today: str | None = None) -> ScanResult:
+    """audit 入口：扫描 + 基线比对（同 code_pattern_gate.run 形态）。
+
+    残留（基线有、当前根 go.mod 已无）**超观察期即判红**（#395）：
+    残留条目留在基线里 = 那些重依赖被永久豁免 ⇒ 必须燃尽即删。
+    """
     result, snapshot = scan(Path(base), repos)
     try:
         baseline = load_baseline(baseline_path)
@@ -176,14 +281,48 @@ def run(base: Path, repos: list[str], baseline_path: Path | None = None) -> Scan
                                   f"重依赖应拆嵌套模块；确属根定位必需则登记基线并写理由）")
                 result.by_repo[repo] += 1
     result.stale = apply_baseline_stale(snapshot, baseline)
-    result.total = len(result.new)
+    # 残留超观察期 ⇒ 判红（#395：残留不清理 ⇒ 重依赖永久豁免）
+    grace = stale_grace_days(baseline_path)
+    since_map = stale_since_map(baseline_path)
+    today = today or datetime.date.today().isoformat()
+    for st in result.stale:
+        repo, _, module = st.partition(": ")
+        first, origin = stale_first_seen(Path(base), repo, module, since_map)
+        if first is None:
+            # 首次发现日不可考 ⇒ **明确标注**（判不了 ≠ 通过），但本条不判红
+            # （把「读不到」直接判红 = 假红，门禁的头号死法）。
+            # 修法：在基线 stale_since 里手工登记首次发现日。
+            result.stale_undetermined.append(f"{st}（{origin}——"
+                                              f"请在基线 stale_since 里登记首次发现日）")
+            continue
+        try:
+            d0 = datetime.date.fromisoformat(first)
+            d1 = datetime.date.fromisoformat(today)
+        except ValueError:
+            result.stale_undetermined.append(f"{st}（首次发现日 {first} 形态非法——"
+                                              f"应为 YYYY-MM-DD）")
+            continue
+        age = (d1 - d0).days
+        if age > grace:
+            result.stale_overdue.append(f"{st}（残留已 {age} 天 > 观察期 {grace} 天"
+                                        f"（首次发现日 {first}，来源：{origin}）——"
+                                        f"燃尽即删：删掉这条基线条目）")
+    result.total = len(result.new) + len(result.stale_overdue)
     return result
 
 
 def main() -> int:  # pragma: no cover —— standalone 跑法：python3 scripts/root_dep_gate.py <base>
     import sys
     base = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
-    repos = [p.name for p in sorted(base.iterdir()) if (p / "go.mod").exists()]
+    # 按**归属**取仓（matrix-tools#396）：共享多 org 工作区下，BASE 里同时躺着
+    # oagentkit / yi-nology 的克隆 ⇒ 逐个目录扫会把外来仓的第三方依赖全判成
+    # 「新增直接第三方依赖」（实测 200+ 条假红）。⇒ 只扫属于本矩阵域的仓。
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from matrix_scope import canonical_matrix_dirs
+    from matrix import NON_MATRIX_ROOTS
+    repos = [p.name for p in canonical_matrix_dirs(Path(base))
+             if p.name not in NON_MATRIX_ROOTS]
     result = run(base, repos)
     for u in result.unreadable:
         print(f"unreadable: {u}")
@@ -193,7 +332,11 @@ def main() -> int:  # pragma: no cover —— standalone 跑法：python3 script
         print(f"heavy-watch: {w}")
     for st in result.stale:
         print(f"stale(可删): {st}")
-    return 1 if (result.unreadable or result.new) else 0
+    for st in result.stale_undetermined:
+        print(f"stale(首次发现日不可考): {st}")
+    for st in result.stale_overdue:
+        print(f"STALE-OVERDUE: {st}")
+    return 1 if (result.unreadable or result.new or result.stale_overdue) else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

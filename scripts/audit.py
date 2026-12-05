@@ -776,18 +776,23 @@ except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红�
 progress("阶段 2.6/7 根模块第三方依赖棘轮（root_dep_gate：根 go.mod 新增第三方即红）")
 try:
     _rdg = root_dep_gate.run(Path(BASE), list(MODULES))
-    for _u in _rdg.unreadable:
-        issues.append(gate_unavailable("根模块第三方依赖棘轮（root_dep_gate）", RuntimeError(_u)))
-    for _v in _rdg.new:
+    # ⚠ 判红项走**单一出口** root_dep_gate.audit_issues()（matrix-tools#395）：
+    #   此前这里只把 unreadable 与 new 收进 issues，stale_overdue 仅打印 ⇒
+    #   「残留超观察期即判红」这条新判据**接不进退出码**（判据写了但门禁不红
+    #   = 没有牙齿）。现在 unreadable / new / stale_overdue 三面统一收口。
+    for _v in root_dep_gate.audit_issues(_rdg):
         issues.append(_v)
     if _rdg.heavy_watch:
         for _w in _rdg.heavy_watch:
             print(f"  ⚠ 根模块重依赖观察（棘轮已收编，燃尽走挂账单）：{_w}")
     if _rdg.total:
-        print(f"  · 根依赖棘轮：新增 {len(_rdg.new)} 条（按仓 {dict(sorted(_rdg.by_repo.items()))}）"
+        print(f"  · 根依赖棘轮：新增 {len(_rdg.new)} 条 / 超期残留 {len(_rdg.stale_overdue)} 条"
+              f"（按仓 {dict(sorted(_rdg.by_repo.items()))}）"
               f"——基线 scripts/root_dep_baseline.json")
     for _st in _rdg.stale:
         print(f"  ⚠ 根依赖基线残留（依赖已删，删掉该条目）：{_st}")
+    for _su in _rdg.stale_undetermined:
+        print(f"  ⚠ 根依赖基线残留·首次发现日不可考（未核对，未判红）：{_su}")
 except Exception as e:  # noqa: BLE001 —— 判据跑不起来必须显式红（#79）
     issues.append(gate_unavailable("根模块第三方依赖棘轮（root_dep_gate）", e))
 
