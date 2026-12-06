@@ -350,9 +350,18 @@ jobs:
           GH_TOKEN: ${{ secrets.MATRIX_AUDIT_TOKEN || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.MATRIX_AUDIT_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
+          # 退出码必须传导（#404）：GH 默认 run 块是 bash -e（无 pipefail），
+          # `| tee` 会把 probe 的 exit 1/2 吞成 0 ⇒ 这道门禁永远绿。
+          # 这里显式开 pipefail，并把退出码写进 output 供末尾门禁步骤判红；
+          # 本步骤自身不红（continue-on-error 语义），因为后面还要按 broken
+          # 开/关 consumer issue。
+          set -o pipefail
+          rc=0
           MATRIX_BASE="$PWD/repos" python3 scripts/consumer_probe.py --base "$PWD/repos" \
-            --json consumer-profile.json | tee consumer-report.txt
+            --json consumer-profile.json | tee consumer-report.txt || rc=$?
+          echo "probe_rc=$rc" >> "$GITHUB_OUTPUT"
           echo "broken=$(grep -c '❌' consumer-report.txt || true)" >> "$GITHUB_OUTPUT"
+          exit 0
       - name: Upload consumer profile
         if: always()
         uses: actions/upload-artifact@v7
@@ -436,6 +445,14 @@ jobs:
                 repo: context.repo.repo, issue_number: i.number, state: 'closed' });
             }
 
+      - name: 探针退出码非 0 ⇒ 判红（违规或判不了都不算通过）
+        # #404：consumer_probe 的 exit 1（违规）/ 2（判不了）不许被 `| tee` 吞掉。
+        # 放在开/关 issue 之后：先留下可行动的回执，再让 job 红。
+        if: always() && steps.probe.outputs.probe_rc != '0'
+        run: |
+          echo "::error::消费面探针退出码 ${{ steps.probe.outputs.probe_rc }}（1=违规 / 2=判不了）——判不了 ≠ 通过"
+          exit 1
+
   # 场景组合冒烟（#341 P2）：SCENARIOS 的模块组合在消费方视角 go get + build。
   #
   # 为什么单开 job（而不是并进 audit）：audit 是纯文本判据（读仓库/远端事实），
@@ -456,7 +473,11 @@ jobs:
         with:
           go-version: '1.26'
       - name: 场景组合冒烟（SCENARIOS 组合 go get + 消费方 build）
-        run: python3 scripts/scenario_smoke.py --json | tee scenario-report.txt
+        # 退出码必须传导（#404）：默认 bash -e 没有 pipefail，`| tee` 恒 0。
+        # 三档语义：0 通过 / 1 真违规 / 2 判不了——非 0 一律判红。
+        run: |
+          set -o pipefail
+          python3 scripts/scenario_smoke.py --json | tee scenario-report.txt
       - name: Upload scenario report
         if: always()
         uses: actions/upload-artifact@v7
@@ -482,7 +503,10 @@ jobs:
         with:
           go-version: '1.26'
       - name: 组合兼容探测（BOM 快照地板编译 + N-1 落后一档）
-        run: python3 scripts/compat_probe.py --json | tee compat-report.txt
+        # 退出码必须传导（#404）：默认 bash -e 没有 pipefail，`| tee` 恒 0。
+        run: |
+          set -o pipefail
+          python3 scripts/compat_probe.py --json | tee compat-report.txt
       - name: Upload compat report
         if: always()
         uses: actions/upload-artifact@v7
