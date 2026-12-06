@@ -4,6 +4,13 @@ oekit 模块矩阵的自动化工具：生成器 + 全量审计 + 定时巡检�
 本仓此前无版本化（工具仓，随用随改）；v0.1.0 起建立版本记录，
 以便回执类流程能指向「哪个版本落地了哪次变更」。
 
+## [v0.5.0] — 2026-12-06
+
+- feat(#397): api-lifecycle 门禁支持**根包与嵌套模块边界**——`discover_packages` 纳入根包 `.`（此前 `rel == "."` 被 continue 掉 ⇒ 一个 Go 模块的根目录本身就是一个包，从没进过覆盖面；而根包往往是消费面最大的那个——实测 logx 根包 31 个跨 org 消费仓、339 处 import，承诺面最大的那半边没承诺）；自带 go.mod 的嵌套模块不再计入本模块（Go 的嵌套模块规则决定父模块的 import 图到不了它们 ⇒ 混算等于把嵌套模块的承诺算到父模块头上）；`split_replacement` 支持根包符号（import 路径 == module 路径时 rel 为空串）。这是 logx 接入的前置
+- test(#397): `api_lifecycle_gate_selftest.py` 补「根包+嵌套模块边界判绿」+ 变异自证「根包漏登记 ⇒ 判红」两条用例
+- fix(#318): **检查面 I 的 timeline 取数恒 404 ⇒ 祖先检查一直在空跑假绿**——`release_train.issue_fix_prs` 用 `gh api ... -F per_page=100` 读 issue timeline，而 `gh api` 见到 `-F` 会把请求**转成 POST**，GitHub 的 timeline 端点只收 GET ⇒ 每次 404 ⇒ 取数恒空 ⇒ 判定逻辑永远走「定位不到引用它的 PR ⇒ 跳过祖先校验」分支 ⇒ **#318 的「修复必须是待打 tag 的祖先」从未生效**。改用 URL 查询串；实测修复后 `matrix-tools#395` 能检出引用 PR #400（此前恒 []）。①–⑨ 自测全部 stub 掉 `issue_fix_prs`（只验判定逻辑、不验取数形态）⇒ 自测照样全绿，故新增**运行时捕获**形态断言 ⑩（带 per_page=100 / 不得出现 `-F`）+ 变异自证 M3（取数退回 `-F` ⇒ 断言 ⑩ 必须转红）
+- docs(#397): 补 API 生命周期清单「**已接入 / 未接入**」台账（`docs/api-lifecycle-rollout.md`）——#397 的缺口口径「17/18」在 audit 里是「⚠ 可见不阻塞」，缺口只会被报出来不会被消掉 ⇒ 数字没有收敛路径时它只是一个每次重报的常量；台账给出可追踪的收敛路径（已接入 3：pkg / concurrency v0.43.2 / logx；未接入 15 按消费面大小排第二/三/四批），并写明共同范式三条与「嵌套模块单独成册」的教训
+
 ## [v0.4.0] — 2026-12-06
 
 - fix(#395): 棘轮基线残留 6 条清理——`scripts/root_dep_baseline.json` 删 hertz 5 条（bytedance/gopkg、hertz-contrib/obs-opentelemetry/tracing、hertz-contrib/tracer、opentracing/opentracing-go、vmihailenco/msgpack/v5）+ kitex 1 条（nacos-group/nacos-sdk-go/v2）。这 6 条登记着**远端根 go.mod 里已不存在**的依赖 ⇒ 那些本该被棘轮拦下的重依赖**加回根 go.mod 不判红**（实测：加回 msgpack/opentracing/nacos 三条 ⇒ new=[] rc=0；对照组加回 uuid ⇒ rc=1 ⇒ 夹具有牙齿，是基线残留构成永久豁免）。hertz#430 / kitex#376 两张挂账单的工作早已闭环，**豁免面没闭环**
