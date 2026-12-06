@@ -461,6 +461,41 @@ def run_expected_set() -> bool:
         ok &= _record("M15b", good2)
         print(f"  M15b{_mark(good2)} 报告文本必须点名未扫描的仓（不许沉默）"
               f"⇒ 含「未检出/未扫描」={named}、含 logx={'logx' in out}")
+    # ★ #402：Release 正文取数**翻页**（旧实现只取第一页 ⇒ 75 个发布面从未被扫，
+    #   而报告末行仍宣称「覆盖全体」）——判据必须能证明自己能判红。
+    def _fake_fetch(pages):
+        def fetch(page):
+            return pages[page - 1] if page <= len(pages) else []
+        return fetch
+
+    p1 = [{"tag_name": f"v0.1.{i}", "body": "x"} for i in range(100)]
+    p2 = [{"tag_name": f"v0.2.{i}", "body": "y"} for i in range(7)]
+    items, meta = fcc._release_pages(_fake_fetch([p1, p2]))
+    good = len(items) == 107 and meta["pages"] == 2 and not meta["truncated"]
+    ok &= _record("M16", good)
+    print(f"  M16{_mark(good)} Release 取数必须翻页（两页 100+7）⇒ 得 {len(items)} 条 / "
+          f"pages={meta['pages']} / truncated={meta['truncated']}")
+
+    # 触顶 ⇒ 必须被标成「可能截断」（否则覆盖面自述仍是假的）
+    items2, meta2 = fcc._release_pages(_fake_fetch([p1] * 60), max_pages=5)
+    good = meta2["truncated"] and meta2["pages"] == 5
+    ok &= _record("M17", good)
+    print(f"  M17{_mark(good)} 翻页触顶必须被标成可能截断 ⇒ truncated={meta2['truncated']}"
+          f" / pages={meta2['pages']}")
+
+    # 覆盖面自述：截断 / 读不到 ⇒ 不得再说「覆盖全体」
+    base = {"scanned_repos": 24, "scanned_files": 1500, "root_files": 24,
+            "nested_files": 8, "release_files": 1497,
+            "unscanned_repos": [], "releases_unreadable": [], "release_truncated": []}
+    s_ok = fcc.coverage_statement(base)
+    s_trunc = fcc.coverage_statement(dict(base, release_truncated=[{"repo": "oekit", "pages": 50}]))
+    s_unread = fcc.coverage_statement(dict(base, releases_unreadable=["pkg"]))
+    good = ("结论覆盖全体" in s_ok and "未覆盖全体" not in s_ok
+            and "未覆盖全体" in s_trunc and "覆盖全体，不是子集" not in s_trunc
+            and "未覆盖全体" in s_unread)
+    ok &= _record("M18", good)
+    print(f"  M18{_mark(good)} 覆盖面自述必须对截断/读不到敏感")
+
     return ok
 
 
@@ -563,6 +598,19 @@ def _mutate_expected_set_ignores_registry():
     return patched
 
 
+def _mutate_release_pages_single():
+    """#402 靶子：退回只取第一页（旧实现）⇒ 翻页合并与触顶检测全红。
+
+    REST /releases 单页上限 100 ⇒ 只取第一页时，最老的那批 Release 正文
+    **从未进入检查范围**，而报告末行仍宣称「覆盖全体」。
+    """
+    def patched(fetch, per_page=fcc.RELEASE_PAGE_SIZE, max_pages=fcc.RELEASE_MAX_PAGES):
+        chunk = fetch(1)
+        return chunk, {"pages": 1, "per_page": per_page,
+                       "truncated": False, "total": len(chunk)}
+    return patched
+
+
 MUTATIONS = [
     # ⚠️ **预期转红集合必须按「该变异真的破坏了谁」写死**，不能只写自己那条：
     #   多红是**正确行为**（变异确实同时破坏了那些用例）⇒ 漏写反而会被框架判成
@@ -586,6 +634,9 @@ MUTATIONS = [
     #    ⇒ M15 / M15b。
     ("期望集合退化成空（旧实现：没有矩阵登记表，扫描范围=工作区目录）",
      "expected_repo_names", _mutate_expected_set_ignores_registry, {"M15", "M15b"}),
+    # ⑥ ★ Release 正文取数只取第一页（旧实现）⇒ 翻页合并（M16）与触顶检测（M17）全红。
+    ("Release 正文取数只取第一页（旧实现：per_page 上限 100 ⇒ 最老的一批从未被扫）",
+     "_release_pages", _mutate_release_pages_single, {"M16", "M17"}),
 ]
 
 

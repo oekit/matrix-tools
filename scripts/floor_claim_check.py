@@ -399,6 +399,49 @@ def read_changelog_at(repo_dir: Path, rel: str) -> tuple[str, str]:
 
 
 # ── 已发布 Release 正文（**第二个发布面**，必须一起扫）────────────────────
+# Release 正文取数的分页参数（issue matrix-tools#402）。
+#   REST /releases 单页上限 100 ⇒ 超过 100 个 release 的仓，最老的那批永远取不到。
+#   实测（2026-12-06）：伞仓 oekit 158 个 release、pkg 114 个 ⇒ 旧实现（只取第一页）
+#   有 **75 个发布面从未被扫过**，而报告末行仍宣称「结论覆盖全体」。
+RELEASE_PAGE_SIZE = 100
+# 触顶保护：50 页 = 5000 个 release 远超现网规模；触顶 ⇒ 判「可能截断」而不是继续翻。
+RELEASE_MAX_PAGES = 50
+
+
+def _release_pages(fetch, per_page: int = RELEASE_PAGE_SIZE,
+                   max_pages: int = RELEASE_MAX_PAGES):
+    """翻页取某仓的已发布 Release ⇒ (items, meta)。
+
+    fetch(page) → 该页的 list（**空 list = 没有更多了**）。
+
+    **为什么必须翻页**（issue matrix-tools#402）：REST /releases 单页上限 100，
+    伞仓 oekit 已有 158 个 release、pkg 114 个 ⇒ 只取第一页 ⇒ 最老的那批 Release
+    正文**从未进入检查范围**，而报告末行仍宣称「结论覆盖全体，不是子集上的 0」
+    ⇒ **覆盖面自述为假**。
+
+    meta = {pages, per_page, truncated, total}
+      - truncated=True ⇒ 翻了 max_pages 页还没见到不满一页的尾页 ⇒ **可能截断**
+        ⇒ 覆盖面自述必须改成「未覆盖全体」，且门禁判红（结论只是子集上的 0）。
+    """
+    items: list = []
+    pages = 0
+    truncated = False
+    for page in range(1, max_pages + 1):
+        chunk = fetch(page)
+        pages += 1
+        if not isinstance(chunk, list):
+            # 取数形态异常 ⇒ 判不了（由调用方记入 unreadable，不并入绿）
+            return items, {"pages": pages, "per_page": per_page,
+                           "truncated": False, "total": len(items)}
+        items.extend(chunk)
+        if len(chunk) < per_page:
+            break          # 尾页不满一页 ⇒ 已到末尾 ⇒ 全量
+    else:
+        truncated = True   # 翻满 max_pages 页仍未见尾页 ⇒ 可能截断
+    return items, {"pages": pages, "per_page": per_page,
+                   "truncated": truncated, "total": len(items)}
+
+
 def release_bodies(repo: str) -> list[tuple[str, str]]:
     """取该仓已发布 Release 的 (tag, 正文)。
 
@@ -414,15 +457,35 @@ def release_bodies(repo: str) -> list[tuple[str, str]]:
     #   —— 旧实现硬编码本地脚本 `WORKSPACE/.oekit-cron-state/ghp.sh`，那个文件只存在于
     #   共享克隆 ⇒ CI 里 WORKSPACE=repos/ ⇒ **25 个仓的 Release 正文全部读不到**
     #   ⇒ 第二个发布面在 CI 里覆盖率为 0（虽不静默：会进 releases_unreadable 并打印 ⚠️）。
+    bodies, _meta = release_bodies_meta(repo)
+    return bodies
+
+
+def release_bodies_meta(repo: str) -> tuple[list[tuple[str, str]], dict]:
+    """→ ((tag, 正文), 取数元信息 {pages, per_page, truncated, total, error?})。
+
+    取数走仓内标准读取层 ghsafe.gh_json（自带重试 + 「读到空 ≠ 事实为空」+ 错误语义）；
+    **翻页**口径见 _release_pages（issue matrix-tools#402：单页上限 100 ⇒ 旧实现漏掉
+    最老的一批 Release 正文，而报告仍自称「覆盖全体」）。
+    """
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import ghsafe  # noqa: PLC0415 - 运行时导入，避免与仓内其它模块的导入顺序耦合
-        data = ghsafe.gh_json(["api", f"repos/oekit/{repo}/releases?per_page=100"])
+
+        def fetch(page: int):
+            return ghsafe.gh_json([
+                "api",
+                f"repos/oekit/{repo}/releases?per_page={RELEASE_PAGE_SIZE}&page={page}",
+            ])
+
+        raw, meta = _release_pages(fetch)
     except Exception:  # noqa: BLE001 - 读不到 ⇒ 由调用方记入 unreadable，不并入绿
-        return []
-    if not isinstance(data, list):
-        return []
-    return [(r.get("tag_name", "?"), r.get("body") or "") for r in data if isinstance(r, dict)]
+        return [], {"pages": 0, "per_page": RELEASE_PAGE_SIZE,
+                    "truncated": False, "total": 0, "error": True}
+    out = [(r.get("tag_name", "?"), r.get("body") or "")
+           for r in raw if isinstance(r, dict)]
+    meta["total"] = len(out)
+    return out, meta
 
 
 def read_changelog(repo_dir: Path) -> tuple[str, str]:
@@ -448,6 +511,7 @@ def scan(repo_filter: str | None = None, include_releases: bool = True) -> dict:
     nested_unreadable = []
     release_files = 0
     releases_unreadable = []
+    release_truncated: list[dict] = []
     broad_total = 0
     broad_unmatched = []
 
@@ -470,9 +534,15 @@ def scan(repo_filter: str | None = None, include_releases: bool = True) -> dict:
                 continue
             files.append((rel, (text, src)))
         # ── 已发布 Release 正文（**第二个发布面**，必须一起扫）──
-        rel_bodies = release_bodies(repo_dir.name) if include_releases else []
+        rel_bodies, rel_meta = (release_bodies_meta(repo_dir.name)
+                                 if include_releases else ([], None))
         if not rel_bodies:
             releases_unreadable.append(repo_dir.name)
+        # ★ 截断必须被记下来（issue matrix-tools#402）：翻页触顶 ⇒ 取数只覆盖了一部分
+        #   ⇒ 覆盖面自述不得再说「覆盖全体」。
+        if rel_meta and rel_meta.get("truncated"):
+            release_truncated.append({"repo": repo_dir.name,
+                                       "pages": rel_meta.get("pages", 0)})
         for tag, body in rel_bodies:
             if not body.strip():
                 continue
@@ -599,6 +669,7 @@ def scan(repo_filter: str | None = None, include_releases: bool = True) -> dict:
         "nested_unreadable": nested_unreadable,
         "release_files": release_files,
         "releases_unreadable": releases_unreadable,
+        "release_truncated": release_truncated,
         "broad_total": broad_total,
         "broad_unmatched": broad_unmatched,
         "repos_without_claims": repos_without_claims,
@@ -625,6 +696,33 @@ def self_test(live: bool = False) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import floor_claim_check_selftest as st  # noqa: PLC0415 - 避免与 selftest 循环导入
     return st.run(live=live)
+
+
+def coverage_statement(res: dict) -> str:
+    """覆盖面自述（**必须与取数事实一致**）。
+
+    旧实现只看「未扫描的仓」⇒ **页级截断**（Release 正文取数只拿到第一页）发生时，
+    报告仍宣称「结论覆盖全体，不是子集上的 0」⇒ **自述为假**（issue matrix-tools#402）。
+
+    ⇒ 现在三个条件任一不满足 ⇒ 一律说「未覆盖全体」：
+      ① 有仓没扫（unscanned_repos 非空）；
+      ② Release 正文取数**触顶截断**（release_truncated 非空）；
+      ③ Release 正文**读不到**（releases_unreadable 非空）——读不到 ≠ 干净。
+    """
+    parts = []
+    if res.get("unscanned_repos"):
+        parts.append(f"{len(res['unscanned_repos'])} 个仓未扫描")
+    if res.get("release_truncated"):
+        parts.append(f"{len(res['release_truncated'])} 个仓的 Release 正文取数触顶（可能截断）")
+    if res.get("releases_unreadable"):
+        parts.append(f"{len(res['releases_unreadable'])} 个仓的 Release 正文读不到")
+    head = (f"覆盖面：{res.get('scanned_repos', 0)} 仓 / {res.get('scanned_files', 0)} 来源面"
+            f"（根 {res.get('root_files', 0)} + 嵌套 {res.get('nested_files', 0)}"
+            f" + Release 正文 {res.get('release_files', 0)}）")
+    if not parts:
+        return head + "⇒ 结论覆盖全体，不是子集上的 0"
+    return (head + "⇒ **未覆盖全体**：" + "；".join(parts)
+            + "（结论只是**子集**上的 0，不是「没有这类断言」）")
 
 
 def main() -> int:
@@ -687,12 +785,14 @@ def main() -> int:
         n_ok = sum(1 for f in res["findings"] if f["verdict"] == "IDENTICAL")
         print(f"\n判定汇总：成立 {n_ok} / **为假 {n_diff}** / 读不到 {n_unver}"
               f"（共 {res['total_claims']} 条；读不到 ≠ 成立）")
-        print(f"覆盖面：{res['scanned_repos']} 仓 / {res['scanned_files']} 来源面"
-              f"（根 {n_root} + 嵌套 {res['nested_files']} + Release 正文 {res['release_files']}）"
-              + ("⇒ 结论覆盖全体，不是子集上的 0"
-                 if not res["unscanned_repos"]
-                 else f"⇒ **未覆盖全体**：{len(res['unscanned_repos'])} 个仓未扫描"
-                      f"（结论只是**子集**上的 0，不是「没有这类断言」）"))
+        # ★ 截断必须点名（issue matrix-tools#402）：触顶 ⇒ 取数只覆盖了一部分
+        #   ⇒ 结论只是子集上的 0 ⇒ 门禁判红。
+        if res.get("release_truncated"):
+            print(f"⚠️ **Release 正文取数触顶 {len(res['release_truncated'])} 仓**"
+                  f"（翻页上限 {RELEASE_MAX_PAGES} 页 ⇒ 可能截断）：")
+            for t in res["release_truncated"]:
+                print(f"      · {t['repo']}：翻了 {t['pages']} 页仍不见尾页")
+        print(coverage_statement(res))
         # ★ 提取口径披露：不说清楚，读者会以为「N 条断言」= 全语料只有 N 条
         print("\n【提取口径（本工具只认这些，别把它当全语料）】")
         print(f"  断言词：{'、'.join(EXTRACTION_SCOPE['tool_words'])}")
@@ -706,7 +806,8 @@ def main() -> int:
         print(f"  已知**别的断言类**（人工判读结论：均非本工具目标类 ⇒ 未发现新的假断言）：")
         for k in EXTRACTION_SCOPE["known_other_classes"]:
             print(f"      · {k}")
-        return 1 if n_diff else 0
+        # ★ 触顶截断 ⇒ 结论只是子集上的 0 ⇒ 判红（不许拿子集冒充全体）
+        return 1 if (n_diff or res.get("release_truncated")) else 0
     return 1 if any(f["verdict"] == "DIFFERS" for f in res["findings"]) else 0
 
 
