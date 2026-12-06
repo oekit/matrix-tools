@@ -429,12 +429,104 @@ def case_gate_unavailable_is_red() -> None:
               f"⇒ 没有牙齿（变异后仍判红的位置：{mut_viol}）")
 
 
+
+
+# ---------- 用例 6：consumer / scenario / compat 的 `| tee` 不许吞退出码（#404） ----------
+
+_FAKE_PROBE = """#!/usr/bin/env python3
+import os, sys
+sys.stdout.write(os.environ.get("FAKE_OUT", ""))
+sys.exit(int(os.environ.get("FAKE_RC", "0")))
+"""
+
+
+def _run_block_with_stub(run_block: str, stub: str, rc: int, out: str, workdir: Path,
+                         github_output: bool = False) -> dict:
+    """原样执行 audit.yml 的 run 块（把判据脚本换成桩）⇒ 退出码 + GITHUB_OUTPUT。"""
+    (workdir / "scripts").mkdir(parents=True, exist_ok=True)
+    (workdir / "scripts" / stub).write_text(_FAKE_PROBE, encoding="utf-8")
+    out_file = workdir / "gh_output.txt"
+    out_file.write_text("", encoding="utf-8")
+    env = dict(os.environ, FAKE_RC=str(rc), FAKE_OUT=out)
+    if github_output:
+        env["GITHUB_OUTPUT"] = str(out_file)
+    # ⚠️ 用 GitHub Actions 的**默认** shell 语义跑：bash -e（**不带** pipefail）。
+    # 修复有效的判据 = run 块自己 set -o pipefail ⇒ 退出码照样传导。
+    p = subprocess.run(["bash", "-e", "-c", run_block],
+                       capture_output=True, text=True, env=env, cwd=str(workdir))
+    outputs: dict = {}
+    for line in out_file.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            outputs[k.strip()] = v.strip()
+    outputs["_step_rc"] = p.returncode
+    return outputs
+
+
+def _gate_step_of(text: str, step_name: str) -> list[str]:
+    return _step_block(text, step_name)
+
+
+def case_tee_fail_loud() -> None:
+    text = (ROOT / ".github" / "workflows" / "audit.yml").read_text(encoding="utf-8")
+
+    scenario_step = "场景组合冒烟（SCENARIOS 组合 go get + 消费方 build）"
+    compat_step = "组合兼容探测（BOM 快照地板编译 + N-1 落后一档）"
+    consumer_step = "消费面依赖画像 + 隔离承诺核验"
+
+    # 结构性：所有 `| tee` 的 run 块都必须显式开 pipefail
+    for name in (scenario_step, compat_step, consumer_step):
+        block = _run_of(_step_block(text, name))
+        check("| tee" in block, f"用例6：找不到 {name!r} 的 `| tee` 形态（工作流改写了？）")
+        check("set -o pipefail" in block,
+              f"用例6：{name!r} 的 run 块有 `| tee` 却没有 `set -o pipefail` ⇒ 退出码被吞（#404）")
+
+    with tempfile.TemporaryDirectory() as td:
+        wd = Path(td)
+        # scenario / compat：真违规(1) 与 判不了(2) 都必须让 step 非 0；干净(0) 才 0
+        for name, stub in ((scenario_step, "scenario_smoke.py"),
+                           (compat_step, "compat_probe.py")):
+            block = _run_of(_step_block(text, name))
+            for rc in (1, 2):
+                got = _run_block_with_stub(block, stub, rc, "x\n", wd)
+                check(got["_step_rc"] != 0,
+                      f"用例6：{stub} 退出码 {rc} ⇒ step 必须非 0，实得 {got['_step_rc']}")
+            got = _run_block_with_stub(block, stub, 0, "ok\n", wd)
+            check(got["_step_rc"] == 0,
+                  f"用例6：{stub} 退出码 0 ⇒ step 必须为 0，实得 {got['_step_rc']}")
+
+        # 变异自证：抽掉 pipefail ⇒ 真违规(1) 又被 tee 吞成 0（证明本用例有牙齿）
+        block = _run_of(_step_block(text, scenario_step))
+        mutant = block.replace("set -o pipefail", ": # pipefail removed")
+        check(mutant != block, "用例6变异：run 块里找不到 set -o pipefail（形态已变？）")
+        got = _run_block_with_stub(mutant, "scenario_smoke.py", 1, "❌\n", wd)
+        check(got["_step_rc"] == 0,
+              "用例6变异：抽掉 pipefail 后真违规仍未吞码 ⇒ 变异没让用例转红（判据没牙齿）")
+
+        # consumer：本步自身不红（continue-on-error 语义），但必须记录 probe_rc；
+        # 末尾门禁步骤按 probe_rc 判红（先开关 issue，再红）。
+        block = _run_of(_step_block(text, consumer_step))
+        for rc in (1, 2):
+            got = _run_block_with_stub(block, "consumer_probe.py", rc, "❌ 1 条\n", wd,
+                                       github_output=True)
+            check(got["_step_rc"] == 0,
+                  f"用例6：consumer 探针步骤自身必须 exit 0（供后续开关 issue），实得 {got['_step_rc']}")
+            check(got.get("probe_rc") == str(rc),
+                  f"用例6：consumer 必须把 probe_rc={rc} 写进 GITHUB_OUTPUT，实得 {got.get('probe_rc')!r}")
+        gate = _gate_step_of(text, "探针退出码非 0 ⇒ 判红（违规或判不了都不算通过）")
+        check(bool(gate), "用例6：consumer job 末尾缺「探针退出码非 0 ⇒ 判红」门禁步骤")
+        gate_text = "\n".join(gate)
+        check("probe_rc" in gate_text and "exit 1" in gate_text,
+              "用例6：consumer 门禁步骤必须按 probe_rc 判红（exit 1）")
+
+
 def main() -> None:
     case_missing_repo_is_drift()
     case_crash_exit_code()
     case_workflow_gate()
     case_oracle_deep_changelog()
     case_gate_unavailable_is_red()
+    case_tee_fail_loud()
 
     if FAILURES:
         print("audit 假绿自测失败：")
@@ -442,8 +534,8 @@ def main() -> None:
             print(f"  ✗ {f}")
         sys.exit(1)
     print("✓ audit 假绿自测通过：崩了≠零漂移（退出码 2）、CI 判退出码+成功标记、"
-          "深度 4 的嵌套 CHANGELOG 被独立 oracle 扫到、门禁不可用一律判红，"
-          "变异自证有效")
+          "深度 4 的嵌套 CHANGELOG 被独立 oracle 扫到、门禁不可用一律判红、"
+          "consumer/scenario/compat 的 | tee 不再吞退出码（#404），变异自证有效")
 
 
 if __name__ == "__main__":
