@@ -1073,9 +1073,16 @@ def issue_fix_prs(repo: str, num: str) -> list[int]:
     且这种 issue 的修复定位本来就该人工复核）。
     """
     import ghsafe
+    # ★ **查询参数走 URL，不走 `-F`**（2026-12-06 实测修复）：
+    #   `gh api` 见到 `-F` 会把请求**转成 POST** ⇒ GitHub 的 timeline 端点
+    #   只收 GET ⇒ 恒 404 ⇒ `issue_fix_prs` 恒返回空清单 ⇒
+    #   **检查面 I（#318）整个在空跑假绿**（"定位不到引用它的 PR ⇒ 跳过祖先校验"）。
+    #   实测：`gh api ... -F per_page=100` ⇒ 404 Not Found；
+    #   `gh api ...?per_page=100` ⇒ 200 且返回全部事件。
+    #   ⇒ 判据有牙齿的前提是它**真的读到了 timeline**。
     try:
-        events = ghsafe.gh_json(["api", f"repos/{ORG}/{repo}/issues/{num}/timeline",
-                                 "-F", "per_page=100"])
+        events = ghsafe.gh_json(["api",
+                                 f"repos/{ORG}/{repo}/issues/{num}/timeline?per_page=100"])
     except ghsafe.GhCommandError as e:
         if e.is_not_found:
             return []

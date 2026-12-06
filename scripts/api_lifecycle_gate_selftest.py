@@ -354,6 +354,64 @@ def main() -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    # ── 根包 + 嵌套模块边界（matrix-tools#397，logx 接入时补齐）──
+    #
+    # 根包：Go 模块的根目录本身就是一个包（相对路径 "."）。此前 rel == "."
+    # 被 continue 掉 ⇒ 根包从来没进过覆盖面——而根包往往消费面最大
+    # （实测 logx 根包 31 个跨 org 消费仓 / 339 处 import）。
+    tmp = Path(tempfile.mkdtemp(prefix="apilife_"))
+    try:
+        repo = tmp / "logx"
+        repo.mkdir(parents=True, exist_ok=True)
+        (repo / "go.mod").write_text("module github.com/oekit/logx" + NL + NL + "go 1.26" + NL,
+                                    encoding="utf-8")
+        (repo / "doc.go").write_text(
+            "// Package logx 根包。" + NL + "//" + NL
+            + "// 生命周期: Stable——测试用标记。" + NL + "package logx" + NL,
+            encoding="utf-8")
+        (repo / "sub").mkdir(exist_ok=True)
+        (repo / "sub" / "doc.go").write_text(
+            "// Package sub 子包。" + NL + "//" + NL
+            + "// 生命周期: Experimental——测试用标记。" + NL + "package sub" + NL,
+            encoding="utf-8")
+        # 嵌套模块：自带 go.mod ⇒ 独立模块 ⇒ 不进本模块的包集合
+        (repo / "nested").mkdir(exist_ok=True)
+        (repo / "nested" / "go.mod").write_text("module github.com/oekit/logx/nested" + NL,
+                                              encoding="utf-8")
+        (repo / "nested" / "doc.go").write_text(
+            "// Package nested 嵌套模块的包。" + NL + "//" + NL
+            + "// 生命周期: Experimental——测试用标记。" + NL + "package nested" + NL,
+            encoding="utf-8")
+        (repo / "api-lifecycle.yaml").write_text(
+            "version: 1" + NL + NL + "packages:" + NL
+            + "  - pkg: ." + NL
+            + "    level: Stable" + NL
+            + "    since: v0.1.0" + NL
+            + "    reason: 根包（测试用）" + NL
+            + "  - pkg: sub" + NL
+            + "    level: Experimental" + NL
+            + "    since: v0.1.0" + NL
+            + "    reason: 子包（测试用）" + NL,
+            encoding="utf-8")
+        probs = check(repo, latest_tag="v0.1.0")
+        if probs:
+            FAILURES.append("根包+嵌套模块边界：期望判绿，实际判红：" + str(probs))
+            print("  ✗ 根包+嵌套模块边界: 期望判绿，实际判红 " + str(probs))
+        else:
+            print("  ✓ 根包+嵌套模块边界: 判绿（根包计入、嵌套模块不计入）")
+        # 变异自证：清单漏登记根包 ⇒ 必须判红（证明根包真的进了覆盖面）
+        p = repo / "api-lifecycle.yaml"
+        p.write_text(p.read_text(encoding="utf-8").replace("  - pkg: ." + NL, ""),
+                     encoding="utf-8")
+        probs2 = check(repo, latest_tag="v0.1.0")
+        if not any("未登记" in x for x in probs2):
+            FAILURES.append("根包漏登记：期望判红（未登记），实际无：" + str(probs2))
+            print("  ✗ 根包漏登记: 期望判红")
+        else:
+            print("  ✓ 根包漏登记: 判红（" + probs2[0][:56] + "）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     # 解析器对畸形清单返回 None（不静默放过）
     tmp = Path(tempfile.mkdtemp(prefix="apilife_"))
     try:
