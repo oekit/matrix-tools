@@ -157,6 +157,60 @@ def call_site_assertions() -> list[str]:
     return bad
 
 
+def _api_shape_check(issue_fix_prs_fn) -> list[str]:
+    """**运行时**捕获 `issue_fix_prs` 传给 gh 的实参，判定取数形态。
+
+    为什么用运行时捕获而不是读源码：变异自证 M3 会在**变异后的模块命名空间**里
+    跑这条断言——读磁盘原文件会永远读到未变异的版本 ⇒ 变异自证假绿
+    （2026-12-06 实测踩到：源码片段版 M3 转不了红）。
+    ⇒ 断言对象必须是**被调用的那个函数对象**。
+
+    判定两条：
+      - 实参里必须带 `per_page=100`（分页不能丢）；
+      - 实参里**不得**出现 `-F` / `--field`（gh 见到就转 POST ⇒ 端点 404）。
+    """
+    import ghsafe
+    captured: dict = {}
+    orig = ghsafe.gh_json
+
+    def fake(args, **kw):
+        captured["args"] = list(args)
+        return []
+
+    ghsafe.gh_json = fake
+    try:
+        issue_fix_prs_fn("matrix-tools", "397")
+    except Exception:  # noqa: BLE001 —— 取数失败不影响形态判定
+        pass
+    finally:
+        ghsafe.gh_json = orig
+    args = captured.get("args")
+    if not args:
+        return ["⑩ issue_fix_prs 没有调用 gh_json——取数路径已变，请回写自测"]
+    frag = " ".join(str(a) for a in args)
+    bad: list[str] = []
+    if "per_page=100" not in frag:
+        bad.append("⑩ timeline 请求未带 per_page=100（分页参数丢失）")
+    if "-F" in args or "--field" in args:
+        bad.append("⑩ timeline 请求用了 -F/--field（gh 会转 POST）"
+                   "——GitHub timeline 端点只收 GET ⇒ 恒 404 ⇒ 恒空清单 ⇒ 检查面 I 空跑假绿")
+    return bad
+
+
+def api_shape_assertions() -> list[str]:
+    """⑩ **timeline 请求必须是 GET 形态**（2026-12-06 实锤的空跑假绿）。
+
+    为什么这条断言不能省：上面 ①–⑨ 全部把 `issue_fix_prs` 换成了 stub ⇒
+    它们验证的是**判定逻辑**，不是**取数形态**。而 2026-12-06 实测发现：
+    `gh api ... -F per_page=100` 会被 gh **转成 POST** ⇒ GitHub timeline 端点
+    恒 404 ⇒ 取数恒空 ⇒ 判定逻辑永远走「定位不到引用它的 PR ⇒ 跳过」分支
+    ⇒ **检查面 I 整个在空跑，且所有自测照样全绿**（假绿中的假绿）。
+
+    变异自证（M3）：把 URL 改回 `-F` 形态 ⇒ 本条必须转红。
+    """
+    return _api_shape_check(release_train.issue_fix_prs)
+
+
 def mutate() -> bool:
     """变异自证：把「OPEN 拦截」或「非祖先拦截」删掉 ⇒ 对应用例必须转红。"""
     src = Path(release_train.__file__).read_text(encoding="utf-8")
@@ -167,6 +221,11 @@ def mutate() -> bool:
         ("M2 非祖先不拦",
          "f\"{ref}: 修复 PR #{pr}（{sha[:8]}）已合但**不是待打 tag 的祖先**——\"",
          "f\"\""),
+        # M3（2026-12-06）：取数形态退化回 -F ⇒ 恒 POST ⇒ 恒 404 ⇒ 恒空清单
+        #   ⇒ 检查面 I 空跑假绿。形态断言 ⑩ 必须转红。
+        ("M3 取数退回 -F（POST 形态）",
+         "f\"repos/{ORG}/{repo}/issues/{num}/timeline?per_page=100\"",
+         "f\"repos/{ORG}/{repo}/issues/{num}/timeline\", \n                                 \"-F\", \"per_page=100\""),
     ]
     ok = True
     for name, old, new in mutations:
@@ -182,6 +241,12 @@ def mutate() -> bool:
             bad = _run_mut(ns, case, {"state": "OPEN", "mergeCommit": {}})
             if not bad:
                 print(f"  [mutate] {name}: 用例①仍绿 ⇒ 自测抓不到退化")
+                ok = False
+        elif "M3" in name:
+            # 形态退化：判定逻辑不变（①–⑨ 照样绿）⇒ 只有形态断言 ⑩ 能抓住
+            bad = _api_shape_check(ns["issue_fix_prs"])
+            if not bad:
+                print(f"  [mutate] {name}: 形态断言⑩仍绿 ⇒ 自测抓不到取数形态退化")
                 ok = False
         else:
             bad = _run_mut(ns, case, {"state": "MERGED",
@@ -205,7 +270,8 @@ def _run_mut(ns, case, state, rc=0):
 
 
 def main() -> int:
-    bad = assertions() + fail_closed_assertions() + call_site_assertions()
+    bad = (assertions() + fail_closed_assertions() + call_site_assertions()
+           + api_shape_assertions())
     if "--mutate" in sys.argv:
         if not mutate():
             bad.append("变异自证失败")
