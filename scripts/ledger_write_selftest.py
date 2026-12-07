@@ -94,6 +94,26 @@ esac
 """
 
 
+def _without_seal(text: str) -> str:
+    """去掉各轮的收口时刻（finished_at）后的台账文本（其余字段原样保留）。
+
+    ★ 为什么要比对时排除它：收口时刻是**秒级** now_iso()（ledger_write.py:146）
+      ⇒ 两次 --run-end 落在同一秒还是跨秒**取决于机器负载** ⇒ 拿它做逐字节比对
+      等于把机器负载写进断言 ⇒ 造出与被测缺陷无关的假红（2026-12-07 实测：
+      CI runner 跨秒时「收口范围退回旧写法」变异体多打红一条用例14 ⇒ 变异自证
+      判「不精确」⇒ Matrix audit 偶发红；本地同秒 ⇒ 全绿）。
+      「重收会不会覆盖已写定的收口时刻」由**用例 34** 用固定锚点判定。
+    """
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    for run in data.get("runs") or []:
+        if isinstance(run, dict):
+            run.pop("finished_at", None)
+    return json.dumps(data, ensure_ascii=False, sort_keys=True)
+
+
 def run_tool(args: list[str], env_extra: dict[str, str], ledger: Path) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env.update(env_extra)
@@ -350,15 +370,22 @@ def main() -> int:
         r = run_tool(["--run-end"], base_env, led14)
         if r.returncode != 0:
             failures.append(f"用例14 首次收口失败：{r.stdout}{r.stderr}")
-        before14 = led14.read_text(encoding="utf-8")
+        before14 = _without_seal(led14.read_text(encoding="utf-8"))
         r = run_tool(["--run-end"], base_env, led14)
         if r.returncode != 0:
             failures.append(f"用例14 全部收口后再跑 --run-end 退出码非 0"
                             f"（重复跑会打破调用方）：{r.stdout}{r.stderr}")
-        elif led14.read_text(encoding="utf-8") != before14:
-            failures.append("用例14 重复 --run-end 把台账改了")
+        elif _without_seal(led14.read_text(encoding="utf-8")) != before14:
+            # ⚠️ 比对**排除收口时刻**（finished_at）：收口时刻是**秒级** now_iso()
+            #    （ledger_write.py:146）⇒ 两次 --run-end 落在同一秒还是跨秒取决于
+            #    机器负载 ⇒ 拿它做逐字节比对＝把机器负载写进断言 ⇒ 造出**与被测
+            #    缺陷无关**的假红（2026-12-07 实测：CI runner 跨秒 ⇒ 变异体②多
+            #    打红一条用例14 ⇒ 变异自证判「不精确」⇒ Matrix audit 偶发红；
+            #    本地同秒 ⇒ 全绿）。「重收会不会覆盖已写定的收口时刻」由
+            #    **用例 34** 用固定锚点单独判定（确定性，不依赖挂钟）。
+            failures.append("用例14 重复 --run-end 改了台账（收口时刻以外的事实字段）")
         else:
-            print("  ✓ 用例14 全部收口后再跑 --run-end ⇒ 退出码 0 且台账未变")
+            print("  ✓ 用例14 全部收口后再跑 --run-end ⇒ 退出码 0 且台账事实未变")
 
         # ═══ 2026-11-04：「无 issue 锚点的发版」通道（台账断链的根因之一）═══
         #
@@ -734,6 +761,30 @@ def main() -> int:
                 failures.append(f"用例33b {bad!r} 却把台账改了")
         print("  ✓ 用例33b 路径形态（./ /..）⇒ 用法错误且零写入")
 
+        # ── 用例 34：已收口轮次的**收口时刻不可被重收覆盖**（封存保证）──────
+        #    锚点用**固定的过去时刻**（不是 now）⇒ 判定与挂钟**无关**：
+        #    收口范围退回旧写法（只收最新一轮）时，重收会把 finished_at 改写成
+        #    当下 ⇒ 与锚点**必然**不同 ⇒ 变异体必被抓住（不靠「两次调用是否
+        #    落在同一秒」这种运气——那正是 #407 的假红来源）。
+        led34 = ledger_of("seal.json")
+        run_tool(["--new-run"], base_env, led34)
+        run_tool(["--issue", "pkg#87", "--closed"], base_env, led34)
+        run_tool(["--run-end"], base_env, led34)
+        data34 = json.loads(led34.read_text(encoding="utf-8"))
+        anchor34 = "2000-01-01T00:00:00Z"
+        data34["runs"][-1]["finished_at"] = anchor34
+        led34.write_text(json.dumps(data34, ensure_ascii=False, indent=2), encoding="utf-8")
+        r = run_tool(["--run-end"], base_env, led34)
+        after34 = json.loads(led34.read_text(encoding="utf-8"))
+        sealed34 = after34["runs"][-1].get("finished_at")
+        if r.returncode != 0:
+            failures.append(f"用例34 已收口轮次重收失败：{r.stdout}{r.stderr}")
+        elif sealed34 != anchor34:
+            failures.append(f"用例34 已收口轮次的收口时刻被重收覆盖"
+                            f"（{sealed34!r} ≠ 锚点 {anchor34!r}）")
+        else:
+            print("  ✓ 用例34 已收口轮次重收 ⇒ 收口时刻不变（封存保证）")
+
     if failures:
         print("\n✗ 自测失败：")
         for f in failures:
@@ -764,10 +815,13 @@ _MUTATIONS = [
      ('if run.get("finished_at"):', 'if False:'),
      {"7", "20"}),
     # ② 收口范围退回旧写法：只收最新一轮 ⇒ 更早的未收口轮次永久悬空
+    #    （★ 影响面**两条**：用例 9（悬空轮次没被收）与用例 34（已收口轮次的
+    #      **收口时刻被重收覆盖**）——后者用**固定锚点**判定 ⇒ 恒定转红，
+    #      不再受「两次 --run-end 是否落在同一秒」影响（#407 的假红来源））
     ("收口范围退回旧写法（只收最新一轮）",
      ('pending = [r for r in runs if not r.get("finished_at")]',
       'pending = [runs[-1]] if runs else []'),
-     {"9"}),
+     {"9", "34"}),
     # ③ 修正通道退回旧写法：没有 amend ⇒ 错记录改不了（永久阻塞收口）
     #    （★ #268 之后影响面加一条：主语修正通道（用例 30）也走 cmd_amend）
     ("修正通道退回旧写法（amend 变成追加）",
