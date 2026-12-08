@@ -92,3 +92,4 @@ concurrency 首批的实测：新增未登记包 `probe/` ⇒ 退出码 1，点�
 - #392：`api_lifecycle_gate.py` 通用化（不再硬编码 pkg 的 module 路径）
 - #397：本单（清单分批接入 + 本台账）
 - #398：判据源改用 `data/matrix_tools_ref` 不可变 SHA 范式
+- #409：嵌套模块两处休眠红/绿路径修复 + 单源口径书（`docs/api-lifecycle-guide.md`）

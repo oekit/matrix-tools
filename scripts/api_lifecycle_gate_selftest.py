@@ -26,9 +26,12 @@
 | 清单字段名拼错 | 判红 |
 | 清单 version 不是 1 | 判红 |
 | symbols 缺 remove / remove 形态非法 | 判红 |
-| remove 逾期（最新顶层 tag ≥ remove 且符号仍在） | 判红 |
-| remove 未逾期（最新顶层 tag < remove） | 判绿 |
+| remove 逾期（当前模块最新 tag ≥ remove 且符号仍在） | 判红 |
+| remove 未逾期（当前模块最新 tag < remove） | 判绿 |
 | remove 期限无法核对（无 tag 且未显式声明） | 判红（判不了 ≠ 通过） |
+| 嵌套模块内 `// Deprecated:` 不得越界红到父清单，且嵌套模块自身必抓 | 父绿 / 嵌套未登红 / 嵌套登记后绿 |
+| 嵌套模块 `remove` 期限按嵌套 tag 线判定（不读父模块 tag / 无嵌套 tag 不回退） | 父高嵌低判绿 / 嵌达期限必红 / 无嵌 tag 判红 |
+| 可选 `docs/api-compat.md` 一致性（`--check-compat-doc`） | 默认不破坏 / 开启后一致绿·since 漂移红·缺表红 |
 | 通用化：replacement 的 selfModule 取自目标仓 go.mod | 指对判绿 / 指错判红 |
 | 干净态 | 判绿 |
 | 清单文件不存在 | 退出码 2（判不了 ≠ 通过） |
@@ -39,6 +42,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -46,7 +50,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from api_lifecycle_gate import check, parse_manifest  # noqa: E402
+from api_lifecycle_gate import check, latest_top_tag, parse_manifest  # noqa: E402
 
 FAILURES = []
 
@@ -409,6 +413,344 @@ def main() -> int:
             print("  ✗ 根包漏登记: 期望判红")
         else:
             print("  ✓ 根包漏登记: 判红（" + probs2[0][:56] + "）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # ── 嵌套模块两处休眠红/绿路径回归（matrix-tools#409）──
+    #
+    # 洞 1：嵌套模块内出现 `// Deprecated:` 时，scan_deprecated_symbols 不得越过
+    # 嵌套模块的 go.mod 边界把退役符号收缴到父模块清单（否则父清单无法合规登记，
+    # 形成死锁）；而对嵌套模块本身运行时，必须正确发现并要求登记（含根包与子包）。
+    tmp = Path(tempfile.mkdtemp(prefix="apilife_409_h1_"))
+    try:
+        parent = tmp / "parent"
+        parent.mkdir(parents=True, exist_ok=True)
+        (parent / "go.mod").write_text("module github.com/oekit/parent" + NL + NL + "go 1.26" + NL,
+                                       encoding="utf-8")
+        (parent / "doc.go").write_text(
+            "// Package parent 根包。" + NL + "//" + NL
+            + "// 生命周期: Stable——测试用标记。" + NL + "package parent" + NL,
+            encoding="utf-8")
+        (parent / "api-lifecycle.yaml").write_text(
+            "version: 1" + NL + NL + "packages:" + NL
+            + "  - pkg: ." + NL
+            + "    level: Stable" + NL
+            + "    since: v0.1.0" + NL
+            + "    reason: 父模块根包（测试用）" + NL,
+            encoding="utf-8")
+        # 嵌套模块（自带 go.mod），根包与子包均含 // Deprecated:
+        nested = parent / "nested"
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / "go.mod").write_text("module github.com/oekit/parent/nested" + NL + NL + "go 1.26" + NL,
+                                       encoding="utf-8")
+        (nested / "doc.go").write_text(
+            "// Package nested 嵌套模块根包。" + NL + "//" + NL
+            + "// 生命周期: Experimental——测试用标记。" + NL + "package nested" + NL,
+            encoding="utf-8")
+        (nested / "sym.go").write_text(
+            "package nested" + NL + NL
+            + "// OldNested 旧入口。" + NL + "//" + NL
+            + "// Deprecated: 请改用 NewNested。" + NL
+            + "func OldNested() {}" + NL + NL
+            + "func NewNested() {}" + NL,
+            encoding="utf-8")
+        (nested / "sub").mkdir(exist_ok=True)
+        (nested / "sub" / "doc.go").write_text(
+            "// Package sub 嵌套模块子包。" + NL + "//" + NL
+            + "// 生命周期: Experimental——测试用标记。" + NL + "package sub" + NL,
+            encoding="utf-8")
+        (nested / "sub" / "sym.go").write_text(
+            "package sub" + NL + NL
+            + "// OldDeep 旧子包入口。" + NL + "//" + NL
+            + "// Deprecated: 请改用 NewDeep。" + NL
+            + "func OldDeep() {}" + NL + NL
+            + "func NewDeep() {}" + NL,
+            encoding="utf-8")
+        nested_base_yaml = (
+            "version: 1" + NL + NL + "packages:" + NL
+            + "  - pkg: ." + NL
+            + "    level: Experimental" + NL
+            + "    since: v0.1.0" + NL
+            + "    reason: 嵌套模块根包（测试用）" + NL
+            + "  - pkg: sub" + NL
+            + "    level: Experimental" + NL
+            + "    since: v0.1.0" + NL
+            + "    reason: 嵌套模块子包（测试用）" + NL
+        )
+        (nested / "api-lifecycle.yaml").write_text(nested_base_yaml, encoding="utf-8")
+
+        # H1-a：对父模块运行——不得把嵌套模块（含其子包）里的 Deprecated 报红到父清单
+        p_parent = check(parent, latest_tag="v0.1.0")
+        if p_parent:
+            FAILURES.append("洞1-父模块隔离：嵌套模块内有 Deprecated 时父模块期望判绿，实际判红：" + str(p_parent))
+            print("  ✗ 洞1-父模块隔离: 期望判绿，实际判红 " + str(p_parent))
+        else:
+            print("  ✓ 洞1-父模块隔离: 判绿（嵌套模块内 // Deprecated: 不越界红到父清单）")
+
+        # H1-b：对嵌套模块本身运行（未登记 symbols）——必须精准发现并报红（根包与子包都抓到）
+        p_nested_unreg = check(nested, latest_tag="v0.1.0")
+        got_root = any("OldNested" in x and "symbols 段无登记" in x for x in p_nested_unreg)
+        got_sub = any("OldDeep" in x and "symbols 段无登记" in x for x in p_nested_unreg)
+        if not (got_root and got_sub):
+            FAILURES.append("洞1-嵌套自身发现：期望报出 OldNested 与 OldDeep 无登记，实际：" + str(p_nested_unreg))
+            print("  ✗ 洞1-嵌套自身发现: 未同时抓到 OldNested 与 OldDeep " + str(p_nested_unreg))
+        else:
+            print("  ✓ 洞1-嵌套自身发现: 判红（嵌套根包 OldNested 与子包 OldDeep 均被要求登记）")
+
+        # H1-c：嵌套模块合规登记 symbols 后——必须判绿（验证根包 pkg: . 与 scan_deprecated_symbols 口径一致）
+        (nested / "api-lifecycle.yaml").write_text(
+            nested_base_yaml + NL + "symbols:" + NL
+            + "  - pkg: ." + NL
+            + "    symbol: OldNested" + NL
+            + "    since: v0.1.0" + NL
+            + "    remove: v0.9.0" + NL
+            + "    reason: 已迁移到 NewNested（测试用）" + NL
+            + "    replacement: github.com/oekit/parent/nested.NewNested" + NL
+            + "  - pkg: sub" + NL
+            + "    symbol: OldDeep" + NL
+            + "    since: v0.1.0" + NL
+            + "    remove: v0.9.0" + NL
+            + "    reason: 已迁移到 NewDeep（测试用）" + NL
+            + "    replacement: github.com/oekit/parent/nested/sub.NewDeep" + NL,
+            encoding="utf-8")
+        p_nested_ok = check(nested, latest_tag="v0.1.0")
+        if p_nested_ok:
+            FAILURES.append("洞1-嵌套合规登记：期望判绿，实际判红：" + str(p_nested_ok))
+            print("  ✗ 洞1-嵌套合规登记: 期望判绿，实际判红 " + str(p_nested_ok))
+        else:
+            print("  ✓ 洞1-嵌套合规登记: 判绿（嵌套模块根包与子包 symbols 登记均一致）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # 洞 2：嵌套模块台账带 symbols remove 期限时，latest_top_tag 必须按嵌套路径前缀
+    # `<rel>/vX.Y.Z` 读嵌套线 tag（无对应嵌套 tag 返回 None，绝不回退到父模块 tag）。
+    def _git(cwd: Path, *args: str):
+        subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+
+    def _build_nested_git_repo(root: Path, parent_tags: list[str], extra_tags: list[str]):
+        """造带真实 git tag 的多模块仓：根模块 + nacos + transport/hertzbridge。"""
+        root.mkdir(parents=True, exist_ok=True)
+        _git(root, "init")
+        _git(root, "config", "user.name", "selftest")
+        _git(root, "config", "user.email", "selftest@example.com")
+        # 根模块（也带一个 Deprecated 符号，remove: v0.5.0）
+        (root / "go.mod").write_text("module github.com/oekit/parent" + NL + NL + "go 1.26" + NL,
+                                     encoding="utf-8")
+        (root / "doc.go").write_text(
+            "// Package parent 根包。" + NL + "//" + NL
+            + "// 生命周期: Stable——测试用标记。" + NL + "package parent" + NL,
+            encoding="utf-8")
+        (root / "sym.go").write_text(
+            "package parent" + NL + NL
+            + "// OldRoot 旧根入口。" + NL + "//" + NL
+            + "// Deprecated: 请改用 NewRoot。" + NL
+            + "func OldRoot() {}" + NL + NL
+            + "func NewRoot() {}" + NL,
+            encoding="utf-8")
+        (root / "api-lifecycle.yaml").write_text(
+            "version: 1" + NL + NL + "packages:" + NL
+            + "  - pkg: ." + NL
+            + "    level: Stable" + NL
+            + "    since: v0.1.0" + NL
+            + "    reason: 根包（测试用）" + NL + NL
+            + "symbols:" + NL
+            + "  - pkg: ." + NL
+            + "    symbol: OldRoot" + NL
+            + "    since: v0.1.0" + NL
+            + "    remove: v0.5.0" + NL
+            + "    reason: 已迁移到 NewRoot（测试用）" + NL
+            + "    replacement: github.com/oekit/parent.NewRoot" + NL,
+            encoding="utf-8")
+        # 单层嵌套 nacos + 深层嵌套 transport/hertzbridge（均带 remove: v0.5.0）
+        for rel, pkg_name in [("nacos", "nacos"), ("transport/hertzbridge", "hertzbridge")]:
+            mod_dir = root / rel
+            mod_dir.mkdir(parents=True, exist_ok=True)
+            mod_path = f"github.com/oekit/parent/{rel}"
+            (mod_dir / "go.mod").write_text(f"module {mod_path}{NL}{NL}go 1.26{NL}", encoding="utf-8")
+            (mod_dir / "doc.go").write_text(
+                f"// Package {pkg_name} 嵌套测试包。{NL}//{NL}"
+                f"// 生命周期: Stable——测试用标记。{NL}package {pkg_name}{NL}",
+                encoding="utf-8")
+            (mod_dir / "sym.go").write_text(
+                f"package {pkg_name}{NL}{NL}"
+                f"// OldWay 旧入口。{NL}//{NL}"
+                f"// Deprecated: 请改用 NewWay。{NL}"
+                f"func OldWay() {{}}{NL}{NL}"
+                f"func NewWay() {{}}{NL}",
+                encoding="utf-8")
+            (mod_dir / "api-lifecycle.yaml").write_text(
+                "version: 1" + NL + NL + "packages:" + NL
+                + "  - pkg: ." + NL
+                + "    level: Stable" + NL
+                + "    since: v0.1.0" + NL
+                + "    reason: 嵌套模块根包（测试用）" + NL + NL
+                + "symbols:" + NL
+                + "  - pkg: ." + NL
+                + "    symbol: OldWay" + NL
+                + "    since: v0.1.0" + NL
+                + "    remove: v0.5.0" + NL
+                + "    reason: 已迁移到 NewWay（测试用）" + NL
+                + f"    replacement: {mod_path}.NewWay" + NL,
+                encoding="utf-8")
+        _git(root, "add", ".")
+        _git(root, "commit", "-m", "init")
+        for tag in parent_tags + extra_tags:
+            _git(root, "tag", tag)
+        return root
+
+    # H2-a：只有父模块 tag v0.9.1、没有 nacos/v* tag ⇒ 不得回退到父 tag，判不了 ≠ 通过
+    tmp = Path(tempfile.mkdtemp(prefix="apilife_409_h2a_"))
+    try:
+        repo = _build_nested_git_repo(tmp / "repo", ["v0.9.1"], [])
+        t_nacos, err_nacos = latest_top_tag(repo / "nacos")
+        if t_nacos is not None or not err_nacos:
+            FAILURES.append(f"洞2-无嵌套tag不回退：期望 (None, err)，实际 ({t_nacos!r}, {err_nacos!r})")
+            print(f"  ✗ 洞2-无嵌套tag不回退: 返回了 {t_nacos!r}（误读父模块 tag）")
+        else:
+            p = check(repo / "nacos", latest_tag=None)
+            if not any("无法核对" in x for x in p):
+                FAILURES.append("洞2-无嵌套tag判红：期望报无法核对，实际：" + str(p))
+                print("  ✗ 洞2-无嵌套tag判红: 未报无法核对 " + str(p))
+            else:
+                print("  ✓ 洞2-无嵌套tag不回退: 返回 None 且门禁判红（不回退父 tag v0.9.1）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # H2-b：父 tag 高于 remove（v0.9.1 ≥ v0.5.0）、嵌套 tag 低于 remove（nacos/v0.3.28、
+    # transport/hertzbridge/v0.1.1 < v0.5.0）⇒ 不得假红（并验证同名兄弟前缀不串线）
+    tmp = Path(tempfile.mkdtemp(prefix="apilife_409_h2b_"))
+    try:
+        repo = _build_nested_git_repo(
+            tmp / "repo",
+            ["v0.9.1"],
+            ["nacos/v0.3.9", "nacos/v0.3.28", "nacosimpl/v0.9.0",
+             "transport/v0.9.9", "transport/hertzbridge/v0.1.1"],
+        )
+        t_nacos, _ = latest_top_tag(repo / "nacos")
+        t_hb, _ = latest_top_tag(repo / "transport" / "hertzbridge")
+        p_nacos = check(repo / "nacos", latest_tag=None)
+        p_hb = check(repo / "transport" / "hertzbridge", latest_tag=None)
+        if t_nacos != "v0.3.28" or p_nacos:
+            FAILURES.append(f"洞2-父高嵌低(nacos)：期望 tag=v0.3.28 且判绿，实际 tag={t_nacos!r}, probs={p_nacos}")
+            print(f"  ✗ 洞2-父高嵌低(nacos): tag={t_nacos!r}, probs={p_nacos}")
+        else:
+            print("  ✓ 洞2-父高嵌低(nacos): tag=v0.3.28 且判绿（父 tag v0.9.1 不导致假红）")
+        if t_hb != "v0.1.1" or p_hb:
+            FAILURES.append(f"洞2-父高嵌低(深层路径)：期望 tag=v0.1.1 且判绿，实际 tag={t_hb!r}, probs={p_hb}")
+            print(f"  ✗ 洞2-父高嵌低(深层路径): tag={t_hb!r}, probs={p_hb}")
+        else:
+            print("  ✓ 洞2-父高嵌低(深层路径): tag=v0.1.1 且判绿（多级前缀 transport/hertzbridge 正确隔离）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # H2-c：父 tag 低于 remove（v0.2.0 < v0.5.0）、嵌套 tag 达到/超过 remove
+    # （nacos/v0.5.0 == v0.5.0、transport/hertzbridge/v0.6.0 > v0.5.0）⇒ 嵌套必须真红，
+    # 而父模块自身按顶层 v0.2.0 判绿（不被嵌套线高版本干扰）
+    tmp = Path(tempfile.mkdtemp(prefix="apilife_409_h2c_"))
+    try:
+        repo = _build_nested_git_repo(
+            tmp / "repo",
+            ["v0.2.0"],
+            ["nacos/v0.5.0", "transport/hertzbridge/v0.6.0"],
+        )
+        t_nacos, _ = latest_top_tag(repo / "nacos")
+        t_hb, _ = latest_top_tag(repo / "transport" / "hertzbridge")
+        t_root, _ = latest_top_tag(repo)
+        p_nacos = check(repo / "nacos", latest_tag=None)
+        p_hb = check(repo / "transport" / "hertzbridge", latest_tag=None)
+        p_root = check(repo, latest_tag=None)
+        if t_nacos != "v0.5.0" or not any("已到/超过 remove 期限" in x for x in p_nacos):
+            FAILURES.append(f"洞2-嵌达期限必红(nacos)：期望 tag=v0.5.0 且逾期判红，实际 tag={t_nacos!r}, probs={p_nacos}")
+            print(f"  ✗ 洞2-嵌达期限必红(nacos): tag={t_nacos!r}, probs={p_nacos}")
+        else:
+            print("  ✓ 洞2-嵌达期限必红(nacos): tag=v0.5.0 达到 remove v0.5.0 判红（即使父 tag 仅 v0.2.0）")
+        if t_hb != "v0.6.0" or not any("已到/超过 remove 期限" in x for x in p_hb):
+            FAILURES.append(f"洞2-嵌超期限必红(深层路径)：期望 tag=v0.6.0 且逾期判红，实际 tag={t_hb!r}, probs={p_hb}")
+            print(f"  ✗ 洞2-嵌超期限必红(深层路径): tag={t_hb!r}, probs={p_hb}")
+        else:
+            print("  ✓ 洞2-嵌超期限必红(深层路径): tag=v0.6.0 超过 remove v0.5.0 判红")
+        if t_root != "v0.2.0" or p_root:
+            FAILURES.append(f"洞2-父模块不串嵌套线：期望 tag=v0.2.0 且判绿，实际 tag={t_root!r}, probs={p_root}")
+            print(f"  ✗ 洞2-父模块不串嵌套线: tag={t_root!r}, probs={p_root}")
+        else:
+            print("  ✓ 洞2-父模块不串嵌套线: 根模块 tag=v0.2.0 且判绿（不受嵌套 tag v0.5.0/v0.6.0 干扰）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # ── 可选 docs/api-compat.md 一致性校验（--check-compat-doc，matrix-tools#409）──
+    tmp = Path(tempfile.mkdtemp(prefix="apilife_409_doc_"))
+    try:
+        repo = tmp / "svc"
+        _git(repo if repo.exists() else (repo.mkdir(parents=True) or repo), "init")
+        _git(repo, "config", "user.name", "selftest")
+        _git(repo, "config", "user.email", "selftest@example.com")
+        (repo / "go.mod").write_text("module github.com/oekit/svc" + NL + NL + "go 1.26" + NL, encoding="utf-8")
+        (repo / "doc.go").write_text(
+            "// Package svc 根包。" + NL + "//" + NL
+            + "// 生命周期: Stable——测试用标记。" + NL + "package svc" + NL,
+            encoding="utf-8")
+        (repo / "api-lifecycle.yaml").write_text(
+            "version: 1" + NL + NL + "packages:" + NL
+            + "  - pkg: ." + NL
+            + "    level: Stable" + NL
+            + "    since: v0.4.0" + NL
+            + "    reason: 根包（测试用）" + NL,
+            encoding="utf-8")
+        sub_mod = repo / "nacos"
+        sub_mod.mkdir()
+        (sub_mod / "go.mod").write_text("module github.com/oekit/svc/nacos" + NL + NL + "go 1.26" + NL, encoding="utf-8")
+        (sub_mod / "doc.go").write_text(
+            "// Package nacos 嵌套包。" + NL + "//" + NL
+            + "// 生命周期: Experimental——测试用标记。" + NL + "package nacos" + NL,
+            encoding="utf-8")
+        (sub_mod / "api-lifecycle.yaml").write_text(
+            "version: 1" + NL + NL + "packages:" + NL
+            + "  - pkg: ." + NL
+            + "    level: Experimental" + NL
+            + "    since: v0.2.0" + NL
+            + "    reason: 嵌套包（测试用）" + NL,
+            encoding="utf-8")
+        (repo / "docs").mkdir()
+        compat_ok = (
+            "# API 兼容口径" + NL + NL
+            + "| 模块 | 包 | 级别 | since | 说明 |" + NL
+            + "|---|---|---|---|---|" + NL
+            + "| 根模块 | `.`（根包） | Stable | v0.4.0 | 根包 |" + NL
+            + "| nacos | `.` | Experimental | v0.2.0 | 嵌套 |" + NL
+        )
+        (repo / "docs" / "api-compat.md").write_text(compat_ok, encoding="utf-8")
+
+        # 一致时根模块与嵌套模块（自动向上定位仓根 docs/api-compat.md）均判绿
+        p_doc_root = check(repo, check_compat_doc=True)
+        p_doc_nested = check(sub_mod, check_compat_doc=True)
+        if p_doc_root or p_doc_nested:
+            FAILURES.append(f"compat-doc 一致：期望双绿，实际 root={p_doc_root}, nested={p_doc_nested}")
+            print(f"  ✗ compat-doc 一致: root={p_doc_root}, nested={p_doc_nested}")
+        else:
+            print("  ✓ compat-doc 一致: 判绿（根模块与嵌套模块均与 docs/api-compat.md 对齐）")
+
+        # 注入 since 漂移：默认模式仍绿（不破坏既有仓），--check-compat-doc 必须判红
+        (repo / "docs" / "api-compat.md").write_text(
+            compat_ok.replace("v0.4.0", "v0.1.0"), encoding="utf-8")
+        p_default = check(repo)
+        p_strict = check(repo, check_compat_doc=True)
+        if p_default:
+            FAILURES.append("compat-doc 默认关闭：默认模式不应因 api-compat.md 漂移判红：" + str(p_default))
+            print("  ✗ compat-doc 默认关闭: 默认模式误判红 " + str(p_default))
+        elif not any("since" in x and "不一致" in x for x in p_strict):
+            FAILURES.append("compat-doc since 漂移：期望 --check-compat-doc 判红，实际：" + str(p_strict))
+            print("  ✗ compat-doc since 漂移: 未抓到漂移 " + str(p_strict))
+        else:
+            print("  ✓ compat-doc since 漂移: 默认不破坏，--check-compat-doc 精准判红")
+
+        # 缺表 ⇒ 判不了 ≠ 通过（判红）
+        (repo / "docs" / "api-compat.md").write_text("# 无承诺表文档" + NL, encoding="utf-8")
+        p_notbl = check(repo, check_compat_doc=True)
+        if not any("未找到" in x for x in p_notbl):
+            FAILURES.append("compat-doc 缺表：期望判红（判不了 ≠ 通过），实际：" + str(p_notbl))
+            print("  ✗ compat-doc 缺表: 未判红 " + str(p_notbl))
+        else:
+            print("  ✓ compat-doc 缺表: 判红（判不了 ≠ 通过）")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

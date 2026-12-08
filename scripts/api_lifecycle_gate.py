@@ -31,13 +31,14 @@ matrix-tools **刻意不引 pyyaml**（见 dependabot_dirs.py 的同款纪律：
 3. 自洽：每条登记的 reason 必填、since 形如 vX.Y.Z、level 在词表内；
 4. 替代指向：replacement 指向的符号必须真实存在（对齐 kernel 的 checkReplacements）；
 5. 删除期限：symbols 条目的 `remove`（承诺删除的最晚版本，vX.Y.Z）必填且
-   形态合法；**当前最新顶层 tag ≥ remove 而符号仍在 ⇒ 红**（到期未删即违约）。
+   形态合法；**当前模块最新 tag ≥ remove 而符号仍在 ⇒ 红**（到期未删即违约）。
    退出路径：删除符号并同步移除登记（删除走 BREAKING + CHANGELOG）。
-   最新 tag 从目标仓 `git tag` 读取（只认顶层 vX.Y.Z）；读不到时可用
+   最新 tag 从目标仓 `git tag` 按模块版本线读取（仓根模块认顶层 `vX.Y.Z`，
+   嵌套模块 `<rel>` 认 `<rel>/vX.Y.Z` 且不回退到父模块 tag）；读不到时可用
    `--latest-tag` 显式声明，未声明则「判不了 ≠ 通过」判红。
 
 用法：
-  python3 scripts/api_lifecycle_gate.py --repo <Go 模块仓路径> [--latest-tag vX.Y.Z]
+  python3 scripts/api_lifecycle_gate.py --repo <Go 模块仓路径> [--latest-tag vX.Y.Z] [--check-compat-doc] [--compat-doc <路径>]
   退出码：0=一致 / 1=真漂移 / 2=读不到事实（判不了 ≠ 通过）
 """
 from __future__ import annotations
@@ -158,6 +159,29 @@ def parse_manifest(path: Path):
     return version, entries
 
 
+def _walk_module_dirs(root: Path):
+    """遍历本模块内的全部目录（含根目录，不含跳过目录与嵌套模块子树）。
+
+    返回 (cur_dir, rel_posix, filenames) 序列：
+    - 过滤 SKIP_DIRS（testdata/vendor/node_modules/.git）与点目录；
+    - 遇到非根子目录含 go.mod（嵌套模块 = 独立模块）时清空 dirnames 并跳过；
+    - 根目录的 rel_posix 为 "."（与 api-lifecycle.yaml 的 `pkg: .` 同口径）。
+
+    discover_packages 与 scan_deprecated_symbols 共享同一遍历边界（matrix-tools#409）：
+    避免嵌套模块里的 `// Deprecated:` 越界收进父模块导致与父清单幽灵判据死锁，
+    同时确保根包的 rel_posix 统一为 "."。
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        cur = Path(dirpath)
+        rel = cur.relative_to(root).as_posix()
+        if rel != "." and (cur / "go.mod").is_file():
+            # 嵌套模块 = 独立模块 ⇒ 本模块不收它的包与符号（且不再往里走）
+            dirnames[:] = []
+            continue
+        yield cur, rel, filenames
+
+
 def discover_packages(root: Path) -> list:
     """枚举本模块的全部生产包目录（相对路径，/ 分隔，字典序）。
 
@@ -179,13 +203,7 @@ def discover_packages(root: Path) -> list:
        门禁调用），本模块的清单不收它的包。
     """
     out = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-        rel = Path(dirpath).relative_to(root).as_posix()
-        if rel != "." and (Path(dirpath) / "go.mod").is_file():
-            # 嵌套模块 = 独立模块 ⇒ 本模块不收它的包（且不再往里走）
-            dirnames[:] = []
-            continue
+    for _cur, rel, filenames in _walk_module_dirs(root):
         if any(f.endswith(".go") and not f.endswith("_test.go") for f in filenames):
             out.append(rel)
     return sorted(out)
@@ -215,15 +233,47 @@ def version_tuple(v: str):
     return tuple(int(x) for x in m.groups())
 
 
-def latest_top_tag(repo: Path):
-    """仓内最新**顶层** tag（vX.Y.Z）⇒ (tag, 失败原因)。
+def _git_rel_prefix(repo: Path):
+    """计算 repo 相对 git 仓根（--show-toplevel）的 POSIX 路径前缀 ⇒ (rel, top, 失败原因)。
 
-    只认顶层 tag：形如 `<子目录>/vX.Y.Z` 的嵌套模块 tag 不参与——symbols 段
-    登记的是本仓根模块导出的符号，删除期限按本仓根模块的发布节奏算。
+    - 仓根返回 (".", top_path, "")；
+    - 子目录（如 nacos 或 transport/hertzbridge）返回 ("nacos", top_path, "")；
+    - 非 git 仓或 git 不可用返回 (None, None, 失败原因)。
+    """
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, None, "git 不可用（%s）" % e
+    if r.returncode != 0:
+        return None, None, (r.stderr.strip().splitlines()[0] if r.stderr.strip()
+                            else "git rev-parse 退出码 %d" % r.returncode)
+    top_str = r.stdout.strip()
+    if not top_str:
+        return None, None, "git rev-parse --show-toplevel 返回空"
+    top_path = Path(top_str).resolve()
+    try:
+        rel = repo.resolve().relative_to(top_path).as_posix()
+    except ValueError:
+        return None, None, "无法确定模块相对 git 仓根路径（%s vs %s）" % (repo, top_str)
+    return rel, top_path, ""
+
+
+def latest_top_tag(repo: Path):
+    """当前模块版本线的最新 tag（vX.Y.Z）⇒ (tag, 失败原因)。
+
+    按 `--repo` 相对 git 仓根（`git rev-parse --show-toplevel`）的路径选择版本线：
+    - 仓根模块（rel == "."）：只匹配顶层 `vX.Y.Z`（忽略 `<子目录>/vX.Y.Z`）；
+    - 嵌套模块（rel != "."，如 `nacos` 或 `transport/hertzbridge`）：只匹配
+      `<rel>/vX.Y.Z` 并剥去前缀返回 `vX.Y.Z`；若仓内无对应嵌套 tag 返回 None，
+      **不回退到父模块顶层 tag**（嵌套模块与父模块是独立版本线——matrix-tools#409）。
 
     tag 读不到的原因显式返回（浅克隆未取 tag / 非 git 目录 / git 不可用）：
     调用方按「判不了 ≠ 通过」处理，而不是静默跳过期限判据。
     """
+    rel, _top, rel_err = _git_rel_prefix(repo)
+    if rel_err:
+        return None, rel_err
     try:
         r = subprocess.run(["git", "-C", str(repo), "tag", "--list"],
                            capture_output=True, text=True, timeout=15)
@@ -232,10 +282,22 @@ def latest_top_tag(repo: Path):
     if r.returncode != 0:
         return None, (r.stderr.strip().splitlines()[0] if r.stderr.strip()
                       else "git tag 退出码 %d" % r.returncode)
-    tags = [t.strip() for t in r.stdout.splitlines() if version_tuple(t.strip())]
-    if not tags:
-        return None, "仓内没有 vX.Y.Z 顶层 tag（浅克隆请先 fetch tag）"
-    return max(tags, key=version_tuple), ""
+    if rel == ".":
+        tags = [t.strip() for t in r.stdout.splitlines() if version_tuple(t.strip())]
+        if not tags:
+            return None, "仓内没有 vX.Y.Z 顶层 tag（浅克隆请先 fetch tag）"
+        return max(tags, key=version_tuple), ""
+    prefix = rel + "/"
+    vers = []
+    for raw_tag in r.stdout.splitlines():
+        t = raw_tag.strip()
+        if t.startswith(prefix):
+            ver = t[len(prefix):]
+            if version_tuple(ver):
+                vers.append(ver)
+    if not vers:
+        return None, "仓内没有 %s/vX.Y.Z 嵌套模块 tag（浅克隆请先 fetch tag；不回退到父模块 tag）" % rel
+    return max(vers, key=version_tuple), ""
 
 
 def scan_markers(root: Path, pkg: str):
@@ -423,25 +485,25 @@ def declared_names(pkg_dir):
 
 
 def scan_deprecated_symbols(root: Path):
-    """扫描 symbol 级 `// Deprecated:` 标记 ⇒ {(包相对路径, 符号名): 文件名}。
+    """扫描本模块内 symbol 级 `// Deprecated:` 标记 ⇒ {(包相对路径, 符号名): 文件名}。
 
     口径：`// Deprecated:` 出现在**紧邻声明之前的注释块**里（Go 官方退役
     惯例），从标记行向下找第一条非注释非空行，取其声明名（func/type/var/
     const，含接收者方法）。散落在函数体内部同型注释不算（不是 godoc 承载处）。
 
+    边界：复用 `_walk_module_dirs` 与 `discover_packages` 同一遍历规则——遇到
+    嵌套模块（子目录含 go.mod）立即截断，绝不越界收缴嵌套模块里的 Deprecated；
+    根包的相对路径保持为 "."，与 `api-lifecycle.yaml` 的 `pkg: .` 同口径。
+
     读不到的文件记进 unreadable（判不了 ≠ 通过）。
     """
     hits = {}
     unreadable = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-        rel_pkg = Path(dirpath).relative_to(root).as_posix()
-        if rel_pkg == ".":
-            rel_pkg = ""
+    for cur, rel_pkg, filenames in _walk_module_dirs(root):
         for fn in sorted(filenames):
             if not fn.endswith(".go") or fn.endswith("_test.go"):
                 continue
-            f = Path(dirpath) / fn
+            f = cur / fn
             try:
                 lines = f.read_text(encoding="utf-8").splitlines()
             except OSError:
@@ -500,7 +562,185 @@ def check_replacements(repo, entries, self_module):
     return probs
 
 
-def check(repo: Path, latest_tag: str | None = None) -> list:
+def _clean_md_cell(cell: str) -> str:
+    """去掉 Markdown 表格单元格外层的空白、粗体（**）与反引号（`）。"""
+    s = cell.strip()
+    while (len(s) >= 4 and s.startswith("**") and s.endswith("**")) or (
+        len(s) >= 2 and s.startswith("`") and s.endswith("`")
+    ):
+        if s.startswith("**") and s.endswith("**"):
+            s = s[2:-2].strip()
+        elif s.startswith("`") and s.endswith("`"):
+            s = s[1:-1].strip()
+    return s
+
+
+def _extract_md_pkg(cell: str) -> str:
+    """从 Markdown 表格的包列提取规范包路径（如 `` `.`（根包） `` -> `.`）。"""
+    m = re.search(r"`([^`]+)`", cell)
+    if m:
+        return m.group(1).strip()
+    s = _clean_md_cell(cell)
+    s = re.sub(r"[（(].*$", "", s).strip()
+    return s
+
+
+def _split_md_row(line: str) -> list[str] | None:
+    s = line.strip()
+    if not s.startswith("|") or s.count("|") < 2:
+        return None
+    if s.endswith("|"):
+        s = s[1:-1]
+    else:
+        s = s[1:]
+    return [c.strip() for c in s.split("|")]
+
+
+def _is_md_sep_row(cells: list[str]) -> bool:
+    return bool(cells) and all(re.match(r"^:?-{2,}:?$", c) for c in cells)
+
+
+def parse_compat_doc_table(doc_path: Path, module_rel: str = "."):
+    """解析 docs/api-compat.md 中的「包 / 级别 / since」承诺表。
+
+    支持两种表形态（见 docs/api-lifecycle-guide.md）：
+    - 单模块 / 合并表：`| 包 | 级别 | since | ... |`（嵌套模块行可标 `（嵌套模块）`）
+    - 多模块表：`| 模块 | 包 | 级别 | since | ... |`（根模块写作 `根模块` / `root` / `.`）
+
+    返回 (rows, err)，其中 rows 为 [(pkg, level, since)]；读不到或未找到承诺表返回
+    (None, 失败原因)（判不了 ≠ 通过）。
+    """
+    try:
+        lines = doc_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None, "读不到 %s（判不了 ≠ 通过）" % doc_path
+    root_aliases = {"根模块", "root", ".", ""}
+    rows = []
+    found_table = False
+    i = 0
+    n = len(lines)
+    while i < n:
+        hdr = _split_md_row(lines[i])
+        if hdr is None or i + 1 >= n:
+            i += 1
+            continue
+        sep = _split_md_row(lines[i + 1])
+        if sep is None or not _is_md_sep_row(sep):
+            i += 1
+            continue
+        norm = [_clean_md_cell(c).lower() for c in hdr]
+        pkg_col = next((idx for idx, c in enumerate(norm) if c in ("包", "pkg")), None)
+        lvl_col = next((idx for idx, c in enumerate(norm) if c in ("级别", "level")), None)
+        since_col = next((idx for idx, c in enumerate(norm) if c == "since"), None)
+        mod_col = next((idx for idx, c in enumerate(norm) if c in ("模块", "module")), None)
+        i += 2
+        if pkg_col is None or lvl_col is None or since_col is None:
+            continue
+        found_table = True
+        need = max(c for c in (pkg_col, lvl_col, since_col, mod_col) if c is not None)
+        while i < n:
+            cells = _split_md_row(lines[i])
+            if cells is None:
+                break
+            i += 1
+            if len(cells) <= need:
+                continue
+            if mod_col is not None:
+                mod_val = _clean_md_cell(cells[mod_col])
+                if module_rel == ".":
+                    if mod_val not in root_aliases:
+                        continue
+                elif mod_val != module_rel:
+                    continue
+                pkg = _extract_md_pkg(cells[pkg_col])
+            else:
+                raw_pkg = cells[pkg_col].strip()
+                token = _extract_md_pkg(raw_pkg)
+                is_nested_row = "嵌套模块" in raw_pkg
+                if module_rel == ".":
+                    if is_nested_row:
+                        continue
+                    pkg = token
+                else:
+                    if token == module_rel:
+                        pkg = "."
+                    elif token.startswith(module_rel + "/"):
+                        pkg = token[len(module_rel) + 1:]
+                    else:
+                        continue
+            lvl = _clean_md_cell(cells[lvl_col])
+            sn = _clean_md_cell(cells[since_col])
+            rows.append((pkg, lvl, sn))
+    if not found_table:
+        return None, "%s 未找到含「包 / 级别 / since」列的承诺表（判不了 ≠ 通过）" % doc_path.name
+    return rows, ""
+
+
+def _resolve_compat_doc(repo: Path, compat_doc: Path | None):
+    """确定要核对的 api-compat.md 路径及当前模块相对路径 ⇒ (doc_path, module_rel)。"""
+    rel, top_path, rel_err = _git_rel_prefix(repo)
+    if not rel_err:
+        module_rel = rel
+        if compat_doc is not None:
+            return compat_doc, module_rel
+        local_doc = repo / "docs" / "api-compat.md"
+        if local_doc.is_file():
+            return local_doc, module_rel
+        if rel != "." and top_path is not None:
+            top_doc = top_path / "docs" / "api-compat.md"
+            if top_doc.is_file():
+                return top_doc, module_rel
+        return local_doc, module_rel
+    # 非 git 环境（如本地临时目录自测）
+    doc_path = compat_doc if compat_doc is not None else (repo / "docs" / "api-compat.md")
+    module_rel = "."
+    if compat_doc is not None and compat_doc.parent.name == "docs":
+        try:
+            cand = repo.resolve().relative_to(compat_doc.resolve().parent.parent).as_posix()
+            if not cand.startswith(".."):
+                module_rel = cand
+        except ValueError:
+            pass
+    return doc_path, module_rel
+
+
+def check_compat_doc_consistency(repo: Path, entries: list, compat_doc: Path | None = None) -> list:
+    """可选门禁（--check-compat-doc）：核对 api-lifecycle.yaml ↔ docs/api-compat.md 表格一致。
+
+    校验每一条包级登记的 pkg 集合、level 与 since，防止 yaml 与口径书表格劈叉（matrix-tools#409）。
+    默认不启用，避免已合仓在未对齐 docs/api-compat.md 前升判据源时突然爆红。
+    """
+    doc_path, module_rel = _resolve_compat_doc(repo, compat_doc)
+    rows, err = parse_compat_doc_table(doc_path, module_rel=module_rel)
+    if err:
+        return ["docs/api-compat.md 一致性校验失败：%s" % err]
+    probs = []
+    doc_map = {}
+    for pkg, lvl, sn in rows:
+        if pkg in doc_map:
+            probs.append("%s: %s 承诺表中重复登记" % (pkg, doc_path.name))
+            continue
+        doc_map[pkg] = (lvl, sn)
+    yaml_map = {e.pkg: (e.level, e.since) for e in entries if not e.symbol and e.pkg}
+    for pkg, (y_lvl, y_since) in sorted(yaml_map.items()):
+        if pkg not in doc_map:
+            probs.append("%s: api-lifecycle.yaml 已登记但 %s 承诺表缺失" % (pkg, doc_path.name))
+            continue
+        d_lvl, d_since = doc_map[pkg]
+        if d_lvl != y_lvl:
+            probs.append("%s: %s 级别 %r 与 api-lifecycle.yaml %r 不一致"
+                         % (pkg, doc_path.name, d_lvl, y_lvl))
+        if d_since != y_since:
+            probs.append("%s: %s since %r 与 api-lifecycle.yaml %r 不一致"
+                         % (pkg, doc_path.name, d_since, y_since))
+    for pkg in sorted(doc_map):
+        if pkg not in yaml_map:
+            probs.append("%s: %s 承诺表登记了但 api-lifecycle.yaml 中不存在" % (pkg, doc_path.name))
+    return probs
+
+
+def check(repo: Path, latest_tag: str | None = None,
+          check_compat_doc: bool = False, compat_doc: Path | None = None) -> list:
     probs = []
     manifest_path = repo / MANIFEST_NAME
     if not manifest_path.exists():
@@ -571,7 +811,7 @@ def check(repo: Path, latest_tag: str | None = None) -> list:
     if latest is None and any(e.remove and VERSION_RE.match(e.remove) for e in sym_entries):
         latest, tag_err = latest_top_tag(repo)
         if tag_err:
-            probs.append("remove 期限判据无法核对最新顶层 tag：%s——无 tag 环境可显式传 "
+            probs.append("remove 期限判据无法核对当前模块最新 tag：%s——无 tag 环境可显式传 "
                          "--latest-tag（判不了 ≠ 通过）" % tag_err)
     seen_sym = set()
     for e in sym_entries:
@@ -621,7 +861,7 @@ def check(repo: Path, latest_tag: str | None = None) -> list:
         sym_exists = e.symbol in names
         if not sym_exists:
             probs.append("symbols %s.%s: 符号不存在——登记必须指向真的符号（删符号时同步删本条登记）" % k)
-        # 删除期限：remove = 承诺删除的**最晚**版本。最新顶层 tag ≥ remove 而
+        # 删除期限：remove = 承诺删除的**最晚**版本。当前模块最新 tag ≥ remove 而
         # 符号仍在 ⇒ 到期未删即违约（红）。提前删合法，但删除动作仍须走
         # BREAKING + CHANGELOG；退出路径 = 删符号 + 删登记，不允许只改 remove 续期。
         if not e.remove:
@@ -634,7 +874,7 @@ def check(repo: Path, latest_tag: str | None = None) -> list:
                 probs.append("symbols %s.%s: remove %s 早于 since %s——删除期限不得早于退役起点"
                              % (k + (e.remove, e.since)))
             if latest is not None and sym_exists and version_tuple(latest) >= version_tuple(e.remove):
-                probs.append("symbols %s.%s: 已到/超过 remove 期限（最新顶层 tag %s ≥ %s）而符号仍在"
+                probs.append("symbols %s.%s: 已到/超过 remove 期限（当前模块最新 tag %s ≥ %s）而符号仍在"
                              "——到期未删即门禁红；退出路径：删除符号并同步移除本条登记"
                              "（删除走 BREAKING + CHANGELOG），不允许只改 remove 续期"
                              % (k + (latest, e.remove)))
@@ -648,6 +888,8 @@ def check(repo: Path, latest_tag: str | None = None) -> list:
     for (pkg, sym) in sorted(seen_sym):
         if (pkg, sym) not in dep_hits:
             probs.append("symbols %s/%s: 登记了但源码无 // Deprecated: 标记——登记与标记必须同处（先标再登）" % (pkg, sym))
+    if check_compat_doc or compat_doc is not None:
+        probs.extend(check_compat_doc_consistency(repo, entries, compat_doc=compat_doc))
     return probs
 
 
@@ -656,8 +898,13 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", required=True,
                     help="Go 模块仓路径（仓根，含 api-lifecycle.yaml + go.mod）")
     ap.add_argument("--latest-tag",
-                    help="显式声明最新顶层 tag（vX.Y.Z）——无 git/tag 环境用；"
-                         "不传则从 --repo 的 git tag 读取")
+                    help="显式声明当前模块最新 tag（vX.Y.Z）——无 git/tag 环境用；"
+                         "不传则从 --repo 的 git tag 按模块版本线读取")
+    ap.add_argument("--check-compat-doc", action="store_true",
+                    help="可选开启：校验 api-lifecycle.yaml 与 docs/api-compat.md 表格的 "
+                         "level / since 一致（默认关闭，避免未对齐历史仓突然爆红）")
+    ap.add_argument("--compat-doc",
+                    help="显式指定 api-compat.md 路径（隐含开启 --check-compat-doc）")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     if not repo.is_dir():
@@ -673,7 +920,10 @@ def main(argv=None) -> int:
         print("--latest-tag %r 不是 vX.Y.Z 形态——判不了 ≠ 通过" % args.latest_tag,
               file=sys.stderr)
         return 2
-    probs = check(repo, latest_tag=args.latest_tag)
+    compat_doc_path = Path(args.compat_doc).resolve() if args.compat_doc else None
+    probs = check(repo, latest_tag=args.latest_tag,
+                  check_compat_doc=args.check_compat_doc,
+                  compat_doc=compat_doc_path)
     if not probs:
         print("✅ API 生命周期门禁通过：%s" % repo)
         return 0
