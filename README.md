@@ -26,7 +26,8 @@ python3 scripts/issue_sweep.py --org oekit --out .issue-sweep
 #       → stale（陈年）→ work（真实待修）；清零动作走 scripts/close_issue.py
 ```
 
-`MATRIX_BASE` 环境变量指定矩阵检出根目录（默认 `~/my_project/ekit-split`；
+矩阵检出根目录按 `MATRIX_BASE` 环境变量指定；未设置时按**本仓父目录**推导
+（matrix-tools 与各模块仓同级布局，#116——不再写死任何绝对路径；
 支持 `<base>/<name>`、`<base>/ekit-<name>`、`<base>/repos/<name>` 三种布局）。
 
 ## 自动巡检
@@ -80,7 +81,10 @@ audit 门禁在 **PR 模式**下比对的是「**当前生成器的输出** vs *
 
 ## 脚本
 
-47 个脚本按**什么时候跑**分四组。新会话先看「日常」那组；「一次性」那组
+`scripts/` 下共 **115 个 Python 文件：59 个门禁 / 生成器 / 巡检脚本 + 56 个自测**
+（`*_selftest.py` 的精确数量与 CI 接线由 `selftest_wiring_check.py` 动态清点，
+并断言「自测文件集合 == workflow 调用集合」——别在文档里手写脚本总数，必漂）。
+按**什么时候跑**分五组。新会话先看「日常」那组；「一次性」那组
 除非明确要做那件事，否则不要碰（其中两个会**整文件覆写**各仓文件）。
 
 ### 日常（会话内高频）
@@ -203,6 +207,20 @@ audit 门禁在 **PR 模式**下比对的是「**当前生成器的输出** vs *
 | `scripts/ekit2oekit.py` | ekit→oekit **import 面**改写（长路径优先，避免前缀互撞）；`--print-rules` 看 23 条种子规则 |
 | `scripts/shell_sync.py` | 门面壳同步检查（已并入 audit 硬门禁；含 go.mod 版本地板核对） |
 
+### 治理门禁（audit / CI 接线，公开承诺的机器执行）
+
+| 脚本 | 作用 |
+|---|---|
+| `scripts/dep_gate.py` | **分层无环门禁**：把「依赖严格自底向上，全矩阵无环」的公开承诺变成机器判据——方向 / 环 / 豁免三态判定 |
+| `scripts/code_pattern_gate.py` | **代码模式机检**（gate B1）：`Close(ctx) error` + sync.Once 幂等、禁止 `_, _ =` 丢弃错误、禁裸 `go func`、禁裸 Option 四条硬规则 + 存量基线 ratchet |
+| `scripts/root_dep_gate.py` | **框架仓根第三方依赖棘轮**：hertz/kitex 等框架仓根 go.mod 的第三方直接依赖只减不增（matrix-tools#372） |
+| `scripts/compat_probe.py` | **组合兼容探测**：探针 A = BOM 快照地板组合编译（红级，验显式承诺）；探针 B = N-1 落后一档（0.x 合法演进，可见不阻塞） |
+| `scripts/scenario_smoke.py` | **场景组合冒烟**：`SCENARIOS` 的模块组合在消费方视角 go get + build（装得上 + 编译得过） |
+| `scripts/verify_bom_readme.py` | **BOM 主仓 README 计数门禁**：badge / prose / 架构总览表 / 合数 / 易变数全部比对单源（matrix-tools#339） |
+| `scripts/floor_claim_check.py` | **地板类 CHANGELOG 断言核验**：「逐字节未变 / 零行为风险」落到 git 对象层核（读不到 ≠ 成立，否定语境不误报） |
+| `scripts/tag_reachability.py` | **tag 可达性巡检**：每个已发布 tag 指向的提交必须可解析（悬空 tag 判出，matrix-tools#240） |
+| `scripts/selftest_wiring_check.py` | **自测接线漂移门禁**：`scripts/*_selftest.py` 文件集合必须与 workflow 实际调用集合完全相等（漏接 / 幽灵引用判红，#260） |
+
 ### 一次性 / 危险（默认有闸门，别顺手跑）
 
 | 脚本 | 作用 | 闸门 |
@@ -212,18 +230,39 @@ audit 门禁在 **PR 模式**下比对的是「**当前生成器的输出** vs *
 
 ### 自测（CI 跑，证明判据抓得住自己要防的东西）
 
-`align_floors_selftest.py` / `close_issue_selftest.py` / `dependabot_dirs_selftest.py` /
-`desc_count_selftest.py` / `gen_matrix_go_selftest.py` / `gen_skill_selftest.py` / `ghsafe_selftest.py` /
-`ledger_write_selftest.py` / `maintenance_check_selftest.py` / `release_train_selftest.py` /
-`release_train_requires_selftest.py` /
-`remote_reads_selftest.py` / `tag_cache_selftest.py` /
-`verify_release_units_selftest.py` / `verify_version_line_selftest.py`
+共 **56** 个自测（`scripts/*_selftest.py`）。精确数量与接线**不要手写**——
+`selftest_wiring_check.py` 动态全量清点并断言「自测文件集合 == workflow 调用
+集合」（漏接的自测没有 CI 回归保护，删文件忘删行会跑空转，两者都判红）。
+按守的判据分五类：
+
+- **审计 / 治理门禁类**：各仓地板 vs 远端 tag（`audit_floor_gate` / `audit_nested_floor_gate` /
+  `audit_bom_floor_gate` / `audit_go_floor_pairing`）、假绿防护（`audit_fail_loud`）、
+  版本事实源（`audit_tag_source`）、`dep_gate` / `code_pattern_gate` / `root_dep_gate` /
+  `api_lifecycle_gate` / `verify_bom_readme` / `verify_site_copy` / `verify_release_units` /
+  `verify_version_line` / `dependabot_dirs` / `matrix_scope` / `install_lines` 等；
+- **发版链类**：`release_train` 全家（slug / requires / issue_ancestor / latest / apidiff）、
+  CHANGELOG 环节（`changelog_section` / `changelog_tag_snapshot` / `check_writeback`）、
+  Release 渲染与回执（`gen_releases_bom` / `rerender_release_body` / `rerender_receipt` /
+  `close_issue` 含回执定位）；
+- **生成器类**：`gen_agents` / `gen_matrix_go` / `gen_skill` / `gen_versions` /
+  `desc_count`；
+- **地板对齐类**：`align_floors`（含嵌套）/ `floor_closure_plan` / `floor_claim_check` /
+  `emit_consumer_upgrade`；
+- **基础设施类**：`ghsafe` / `remote_reads` / `git_env` / `gotoolchain_env` / `host_version` /
+  `toolchain` / `tag_cache` / `ledger_write` / `prkit_cleanup` / `flake_scan` /
+  `issue_sweep` / `maintenance_check` / `compat_probe` / `scenario_smoke`。
+
+每道自测都必须能自证「判据失效会转红」（变异自证）——「0 告警」不是证据。
 
 ### 守卫库（被 audit 调用，不是独立入口）
 
 `scripts/dependabot_dirs.py`（dependabot 目录**两侧**判据：登记了却不存在 /
 存在却没登记）/ `scripts/ghsafe.py`（gh 远端读取层：把「这次读到空」与「事实为空」分开）/
 `scripts/llms_api_check.py` / `scripts/verify_dead_paths.py` /
+`scripts/install_lines.py`（嵌套发版单元 README 安装行判据）/
+`scripts/matrix_scope.py`（「哪些仓属于矩阵」归属判定单源，#396）/
+`scripts/rules.py`（全矩阵硬规则速览唯一手写面，gen_agents/gen_skill 共用）/
+`scripts/subpkg_claims.py`（「N 合 1」子包口径提取层）/
 `scripts/verify_release_units.py` / `scripts/verify_site_copy.py` /
 `scripts/verify_version_line.py`
 
