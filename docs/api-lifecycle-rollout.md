@@ -6,9 +6,9 @@
 
 本表给这个数字一条**可追踪的收敛路径**：谁已接入（钉在哪个版本）、谁没接入（排在哪一批）。
 
-> **当前进度（2026-12-08 audit 实测）：已接入 9 模块 / 18 份清单，未接入 9**——
-> 缺口自 #397 立账时的 17/18 收敛到 9/18。实时值以 `python3 scripts/audit.py`
-> 的输出为准（「api-lifecycle 清单 N/23」与缺口段逐行清单）。
+> **当前进度（2026-12-09 实测）：已接入 18 模块 / 39 份清单，有跨 org 消费方模块未接入 0**——
+> 缺口自 #397 立账时的 17/18 已全部清零（18/18 有外部消费方的模块均已接入清单与 CI 门禁）。
+> 实时值以 `python3 scripts/audit.py` 的输出为准（「api-lifecycle 清单 N/23」与缺口段）。
 
 ## 口径
 
@@ -24,19 +24,28 @@
 - **清单份数**：各仓根模块 + 各嵌套模块目录下的 `api-lifecycle.yaml` 文件数
   （嵌套模块独立成册，见下文）。
 
-## 已接入（9 模块 / 18 份清单）
+## 已接入（18 模块 / 39 份清单）
 
 | 模块 | 跨 org 消费方 | 生产包数 | 接入版本 | CI 接线 | 门禁判据源 |
 |---|---|---|---|---|---|
 | pkg | 29 | 45 | v0.61.0（2026-11-24，早于本轮批次） | `pkg/.github/workflows/ci.yml` 的 `api-lifecycle` job | `pkg/data/matrix_tools_ref`（不可变 SHA） |
 | concurrency | 24 | 21 | **v0.43.2**（2026-12-06） | `concurrency/.github/workflows/ci.yml` 的 `api-lifecycle` job | `concurrency/data/matrix_tools_ref`（不可变 SHA） |
 | logx | 19 | 6（根 2 + 4 嵌套各 1） | **v0.15.0**（2026-12-06；嵌套清单随 hlog v0.1.14 / sink v0.1.4 / hertzlog v0.2.1 / kitexlog v0.1.14） | `logx/.github/workflows/ci.yml` 的 `api-lifecycle` job（根模块 + 4 个嵌套模块各一次） | `logx/data/matrix_tools_ref`（不可变 SHA） |
-| core | 9 | 9（根 8 + hertzbridge 1） | **v0.23.0**（2026-12-08；hertzbridge 清单随 transport/hertzbridge v0.1.2） | `core/.github/workflows/ci.yml` 的 `api-lifecycle` job（根模块 + 嵌套各一次） | `core/data/matrix_tools_ref`（不可变 SHA） |
-| metrics | 9 | 4 | 已入 main，待随版发布（最新 tag v0.4.3 早于接入） | `metrics/.github/workflows/ci.yml` 的 `api-lifecycle` job | `metrics/data/matrix_tools_ref`（不可变 SHA） |
-| bootstrap | 8 | 4（根 2 + nacos 1 + obs 1） | 根与 obs 清单已入 main 待随版发布（v0.9.1 / obs v0.2.28 早于接入）；nacos 清单随 **nacos/v0.3.28**（2026-12-07） | `bootstrap/.github/workflows/ci.yml` 的 `api-lifecycle` job（根模块 + nacos/obs 各一次） | `bootstrap/data/matrix_tools_ref`（不可变 SHA） |
-| registry | 6 | 7（根 5 + nacos 1 + nacosimpl 1） | **v0.11.4**（2026-12-08；nacos 随 v0.4.1、nacosimpl 随 v0.3.3） | `registry/.github/workflows/ci.yml` 的 `api-lifecycle` job（根模块 + nacos/nacosimpl 各一次） | `registry/data/matrix_tools_ref`（不可变 SHA） |
-| middleware | 5 | 4 | **v0.30.0**（2026-12-08） | `middleware/.github/workflows/ci.yml` 的 `api-lifecycle` job | `middleware/data/matrix_tools_ref`（不可变 SHA） |
-| data | 1 | 13 | **v0.28.0**（2026-12-08） | `data/.github/workflows/ci.yml` 的 `api-lifecycle` job | `data/data/matrix_tools_ref`（不可变 SHA） |
+| core | 9 | 9（根 8 + hertzbridge 1） | **v0.23.0**（2026-12-08；hertzbridge 清单随 transport/hertzbridge v0.1.2） | `core/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + 嵌套，含 `--check-compat-doc`） | `core/data/matrix_tools_ref`（不可变 SHA） |
+| metrics | 9 | 4 | 已入 main，待随版发布（最新 tag v0.4.3 早于接入） | `metrics/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `metrics/data/matrix_tools_ref`（不可变 SHA） |
+| bootstrap | 8 | 4（根 2 + nacos 1 + obs 1） | 根与 obs 清单已入 main 待随版发布；nacos 清单随 **nacos/v0.3.28**（2026-12-07） | `bootstrap/.github/workflows/ci.yml` 的 `api-lifecycle` job（根模块 + nacos/obs 各一次） | `bootstrap/data/matrix_tools_ref`（不可变 SHA） |
+| registry | 6 | 7（根 5 + nacos 1 + nacosimpl 1） | **v0.11.4**（2026-12-08；nacos 随 v0.4.1、nacosimpl 随 v0.3.3） | `registry/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + nacos/nacosimpl，含 `--check-compat-doc`） | `registry/data/matrix_tools_ref`（不可变 SHA） |
+| tracing | 6 | 5（根 3 + gormotel 1 + redisotel 1） | 已入 main，待随版发布（2026-12-09） | `tracing/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + 2 嵌套，含 `--check-compat-doc`） | `tracing/data/matrix_tools_ref`（不可变 SHA） |
+| middleware | 5 | 4 | **v0.30.0**（2026-12-08） | `middleware/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `middleware/data/matrix_tools_ref`（不可变 SHA） |
+| hertz | 4 | 18（根 12 + 6 发布嵌套各 1） | 已入 main，待随版发布（2026-12-09） | `hertz/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + 6 发布嵌套，含 `--check-compat-doc`） | `hertz/data/matrix_tools_ref`（不可变 SHA） |
+| gormx | 4 | 10 | 已入 main，待随版发布（2026-12-09） | `gormx/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `gormx/data/matrix_tools_ref`（不可变 SHA） |
+| kitex | 3 | 14（根 11 + istio/nacosgov/kitexotel 各 1；纯 CLI `cmd/thrift2openapi` 不成册） | 已入 main，待随版发布（2026-12-09） | `kitex/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + 3 库嵌套，含 `--check-compat-doc`） | `kitex/data/matrix_tools_ref`（不可变 SHA） |
+| network | 3 | 7 | 已入 main，待随版发布（2026-12-09） | `network/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `network/data/matrix_tools_ref`（不可变 SHA） |
+| redisx | 3 | 8 | 已入 main，待随版发布（2026-12-09） | `redisx/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `redisx/data/matrix_tools_ref`（不可变 SHA） |
+| authx | 2 | 10 | 已入 main，待随版发布（2026-12-09） | `authx/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `authx/data/matrix_tools_ref`（不可变 SHA） |
+| workflow | 2 | 1 | 已入 main，待随版发布（2026-12-09） | `workflow/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `workflow/data/matrix_tools_ref`（不可变 SHA） |
+| data | 1 | 13 | **v0.28.0**（2026-12-08） | `data/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `data/data/matrix_tools_ref`（不可变 SHA） |
+| nns | 1 | 5（根 4 + nacos 1） | 已入 main，待随版发布（2026-12-09） | `nns/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + nacos，含 `--check-compat-doc`） | `nns/data/matrix_tools_ref`（不可变 SHA） |
 
 > 消费方数为 2026-12-08 audit 实测，随消费方漂移——引用前重跑 audit，勿照抄本表。
 
@@ -60,33 +69,16 @@ tag 线。**Go 的嵌套模块规则决定了父模块的 import 图根本到不
 ⇒ 嵌套模块**各自独立成册**（各自目录下有一份 `api-lifecycle.yaml`）、**各自一次门禁调用**
 （门禁的 replacement 只允许指向本模块内的符号）。
 
-## 未接入（9）
+## 未接入（有跨 org 消费方模块：0；零跨 org 消费方模块：5）
 
-按**消费面大小**排优先级（消费面 = 对外承诺面；消费方为零的模块承诺面不存在，
-排在最后而不是不排——「有外部消费面的模块必须有承诺面」是这条纪律的核心）。
+所有 18 个有跨 org 消费方的模块均已完成接入（#397 缺口归零）。其余 5 个零跨 org 消费方模块（`etcdx`、`httpx`、`k8s`、`nns-endpoint`、`timertask`）按「有外部消费面再补承诺面」原则暂不强制成册，后续出现跨 org 消费方时按同范式接入。
 
-| 批次 | 模块 | 跨 org 消费方 | 生产包数 |
-|---|---|---|---|
-| 第二批（收尾） | tracing | 6 | 3（根模块；gormotel/redisotel 嵌套接入时各自成册另计） |
-| 第三批 | hertz | 4 | 12（根模块；另有 crudh/validatorh/redischeck/render/hertzotel/hertztracer 6 个嵌套各自成册） |
-| 第三批 | gormx | 4 | 10 |
-| 第三批 | kitex | 3 | 11（根模块；另有 istio/kitexotel/nacosgov/thrift2openapi 4 个嵌套各自成册） |
-| 第三批 | network | 3 | 7 |
-| 第三批 | redisx | 3 | 8 |
-| 第四批 | authx | 2 | 10 |
-| 第四批 | workflow | 2 | 1（根包单包） |
-| 第四批 | nns | 1 | 4（根模块；nacos 嵌套接入时各自成册另计） |
+## 批次收口记录
 
-## 批次划分的理由
-
-- **第一批（concurrency + logx）**：消费方最多的两个（接入时实测 23 + 18），也是公开面最大的两个。
-  logx 额外承担了「嵌套模块边界」的前置工作（门禁扩展在 matrix-tools v0.5.0）。✅ 已完成。
-- **第二批（core + metrics + bootstrap + registry + middleware）**：✅ 已完成
-  （2026-12-06 ~ 12-08；原第四批的 data 亦提前随 v0.28.0 接入）；**tracing 为本批收尾**。
-- **第三批**：hertz / gormx / kitex / network / redisx，按消费方数递减。hertz 根模块外的
-  嵌套成册工作量最大（6 个嵌套模块）但消费方只有 4 ⇒ 工作量在第三批——
-  **承诺面按消费方排，工作量只作参考**。
-- **第四批**：消费方 ≤ 2 的模块（authx / workflow / nns）。
+- **第一批（concurrency + logx）**：✅ 已完成（2026-12-06）。
+- **第二批（core + metrics + bootstrap + registry + middleware + tracing）**：✅ 已完成（2026-12-06 ~ 12-09；`data` 亦随 v0.28.0 提前接入）。
+- **第三批（hertz + gormx + kitex + network + redisx）**：✅ 已完成（2026-12-09）。
+- **第四批（authx + workflow + nns）**：✅ 已完成（2026-12-09）；至此全部 18/18 有跨 org 消费方模块（39 份清单）收口归零。
 
 ## 定级不拍脑袋（接入时的两把尺）
 
