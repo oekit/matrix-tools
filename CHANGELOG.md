@@ -4,6 +4,34 @@ oekit 模块矩阵的自动化工具：生成器 + 全量审计 + 定时巡检�
 本仓此前无版本化（工具仓，随用随改）；v0.1.0 起建立版本记录，
 以便回执类流程能指向「哪个版本落地了哪次变更」。
 
+## [v0.7.0] — 2026-12-09
+
+- fix(desc): pkg 子包口径 39→40 合 1——envx 新增（pkg#722）
+  pkg v0.76.0 把 envx 收进公开子包清单（39→40），matrix.py 的 DESC 随之更新
+  （包名清单补 envx、说明段补 envx 释义），产物 skills/oekit/{modules.md,pkg.md}
+  一并重生成。口径与物理事实一致：干净克隆下 subpkg_claims.truth() 读 pkg 仓
+  算出 actual_n=40（envx 在列）。站点侧同步（oekit/oekit.github.io#361）：
+  站点文案与 versions.json 对齐到 40 合 1，并把 data/matrix_tools_ref 钉到
+  本版的提交。
+- fix(gate): 豁免 k8s:v0.3.5 tag 快照缺段（先打后补，oekit/k8s#206/#207）
+  k8s v0.3.5 的发布顺序是「先打 tag、后补版本节」⇒ tag 快照的 CHANGELOG
+  顶部停在 v0.3.4 ⇒ 快照面缺段是**永久事实**（tag 不可变）。按既有口径走
+  HISTORIC_SNAPSHOT_EXEMPT 名单（名单只增不减，先例 pkg:v0.58.2 /
+  core:v0.13.2 / data:v0.20.5），不删 tag、不重打 tag。
+- chore(gate): 根模块第三方依赖基线补 tracing 的 otel/metric
+  tracing/hookotel/recorder.go 用到 go.opentelemetry.io/otel/metric，属根定位
+  必需；同仓根模块已登记 13 项同族 otel require，拆成嵌套模块会与已登记口径
+  分裂。连带重生成 skills 产物。
+- docs: api-lifecycle 台账收口至 18/18 有跨 org 消费方模块全接入（39 份清单）
+- docs: README 脚本清单与 MATRIX_BASE 口径更新；api-lifecycle 台账推进到
+  9 模块/18 份清单
+- fix(gate): 修复 api-lifecycle 嵌套模块 Deprecated 越界与 tag 版本线读取，
+  补单源口径书（#409）
+- fix(selftest): 变异自证的时间竞争假红 ⇒ 用例14 不再拿秒级收口时刻做逐字节
+  比对（#407）
+- fix(audit): consumer/scenario/compat 的 | tee 开 pipefail，退出码不再被吞
+  （#404）（#405）
+
 ## [v0.6.0] — 2026-12-06
 
 - fix(#402): 地板断言门禁读已发布 Release 正文**不翻页** ⇒ **75 个发布面从未被扫**，而报告末行仍宣称「结论覆盖全体，不是子集上的 0」——`floor_claim_check.py` 读 `repos/oekit/<repo>/releases?per_page=100` 只取 REST 第一页（单页上限 100 ⇒ 伞仓 oekit 158 个 release、pkg 114 个、bootstrap 103 个，最老的那批永远取不到；**同仓另一处消费方 `gen_releases.py` 早就用 `--paginate` 修过同一个坑**）。改为**显式翻页**取数（`_release_pages`：逐页取到尾页不满一页为止；触顶 50 页则标「可能截断」），并把**覆盖面自述**接到截断上（`coverage_statement()`：未扫描的仓 / Release 取数触顶 / Release 读不到 任一成立 ⇒ 一律说「**未覆盖全体**」；触顶直接**判红**，不许拿子集冒充全体）。新增离线自测 M16（两页 100+7 必须合并成 107 条）/ M17（触顶必须被标成可能截断）/ M18（覆盖面自述对截断与读不到敏感）+ 变异自证（退回只取第一页 ⇒ M16/M17 **精确**转红）。实跑：pkg 的 Release 正文面由 100 → 113（旧实现只到第一页）
