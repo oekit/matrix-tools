@@ -74,6 +74,11 @@ HISTORIC_SNAPSHOT_EXEMPT = {
     # 按发布事实补节（pkg#579/#582）。门禁只查最新 tag ⇒ 登记 v0.58.2。
     # 详见 matrix-tools#328。
     "pkg:v0.58.2",
+    # 2026-12-09 k8s v0.3.5：先打 tag 后补 CHANGELOG（实现 PR oekit/k8s#206
+    # 合入即打 tag，版本节随后经 #207 回填进 main）⇒ 快照顶部停在 v0.3.4、
+    # 快照不可变；main 已按发布事实补节（同 #151 先例）。门禁只查最新 tag
+    # ⇒ 登记 v0.3.5。详见 matrix-tools#234。
+    "k8s:v0.3.5",
     # 2026-11-08 发版潮：修复轮打 tag 时 CHANGELOG 段未先行（段已在 main 补齐，
     # tag 快照不可变）——core/data/gormx/middleware 四仓同因；data v0.20.5 为
     # tag 抢在补段 PR 合入前的脏 tag（v0.20.6 已干净重发，代码一致）。
