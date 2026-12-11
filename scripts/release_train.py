@@ -1057,8 +1057,17 @@ def check_apidiff_gate(repo: str, specs, failures: list[str], skip_reason: str |
 
 # ---------- 检查面 I（matrix-tools#318）：--issue 的修复必须是待打 tag 的祖先 ----------
 
-def issue_fix_prs(repo: str, num: str) -> list[int]:
-    """引用了 `<repo>#<num>` 的 PR 编号清单（REST timeline，**不走 search**）。
+def issue_fix_prs(repo: str, num: str) -> list[tuple[int, str]]:
+    """引用了 `<repo>#<num>` 的 PR 清单（**(PR 号, 该 PR 自己的仓)**；REST timeline，**不走 search**）。
+
+    **为什么必须带上「PR 自己的仓」**：timeline 的 cross-referenced 事件里，引用方的
+    PR **未必在 `<repo>` 仓**——典型形态是「A 仓的 PR 正文写 `Refs: B 仓#N`」⇒
+    B 仓那条 issue 的 timeline 上会出现 A 仓的 PR 号。此前实现拿 `<repo>`（引用方
+    issue 所在仓）去查这些 PR 的状态 ⇒ 跨仓 PR 必然「查不到」⇒ fail closed ⇒
+    **发版链在最后一步被误杀**（2026-12-12 实测：oekit/pkg v0.79.0 的发版被
+    concurrency#470 时间线上的 pkg PR #757 卡死，tag 未打）。
+    事件里 `source.issue.repository` 就是该 PR 自己的仓——用它查才对。
+    （`repo` 仍作兜底：事件缺仓字段时按引用方 issue 的仓算。）
 
     为什么不用 `gh search prs`：search 索引有分片延迟——「修复 PR 刚合入」
     正是本判据的主场景，search 搜不到 ⇒ 判不了 ⇒ 假绿。timeline
@@ -1087,7 +1096,7 @@ def issue_fix_prs(repo: str, num: str) -> list[int]:
         if e.is_not_found:
             return []
         raise
-    seen: list[int] = []
+    seen: list[tuple[int, str]] = []
     for ev in events if isinstance(events, list) else []:
         if ev.get("event") != "cross-referenced":
             continue
@@ -1095,8 +1104,11 @@ def issue_fix_prs(repo: str, num: str) -> list[int]:
         if not src.get("pull_request"):
             continue                     # 提到本 issue 的普通 issue：不是修复载体
         n = src.get("number")
-        if isinstance(n, int) and n not in seen:
-            seen.append(n)
+        pr_repo = ((src.get("repository") or {}).get("name")) or repo
+        if isinstance(n, int):
+            item = (n, pr_repo)
+            if item not in seen:
+                seen.append(item)
     return seen
 
 
@@ -1127,6 +1139,12 @@ def check_issue_fix_ancestor(repo: str, repo_root, issues: list[str], failures: 
       不误杀（判不了 ≠ 红；#318 建议的最小实现只约束「有 PR 的修复」）。
     - **跨仓**引用（r ≠ repo）：修复在别仓，本仓版本节只是「关联问题单」——
       无祖先关系可判；别仓有 OPEN PR ⇒ ⚠ 提示（声称了关联但对方没落地）。
+    - **引用方 PR 落在被发版仓内**（timeline 的 cross-referenced 事件带 PR 自己
+      的仓，2026-12-12 实测形态：pkg 的 PR 正文 `Refs: oekit/concurrency#470`
+      ⇒ concurrency#470 的 timeline 上出现 pkg 的 PR）：这类 PR **要按 PR 自己的
+      仓**查状态，并**按被发版仓判祖先**（它就在本仓历史里，祖先关系可判）。
+      ⇒ 此前拿引用方 issue 的仓去查 ⇒ 跨仓 PR 恒查不到 ⇒ fail closed ⇒
+      **发版链在最后一步被误杀**（pkg v0.79.0 实测）。
     """
     if not issues:
         return
@@ -1148,19 +1166,24 @@ def check_issue_fix_ancestor(repo: str, repo_root, issues: list[str], failures: 
             print(f"  ⚠ {ref}: 定位不到引用它的 PR（纯手改/直推？）——跳过祖先校验")
             continue
         merged_ok = False
-        for pr in prs:
+        for item in prs:
+            # 引用方的 PR **未必在引用方 issue 的仓**（timeline 的 cross-referenced
+            # 事件带 PR 自己的仓）⇒ 状态必须按 **PR 自己的仓**查；用引用方 issue
+            # 的仓查 ⇒ 跨仓 PR 恒查不到 ⇒ fail closed ⇒ 发版链误杀（2026-12-12 实测）。
+            # 兼容：item 是裸 PR 号时按引用方 issue 的仓算（旧调用形态）。
+            pr, pr_repo = item if isinstance(item, tuple) else (item, r)
             try:
-                st = pr_merge_state(r, pr)
+                st = pr_merge_state(pr_repo, pr)
             except (ghsafe.GhCommandError, ghsafe.GhReadError) as e:
                 failures.append(f"{ref}: 引用 PR #{pr} 状态读不到（{e}）——fail closed")
                 continue
             if st.get("state") == "OPEN":
-                if r == repo:
+                if pr_repo == repo:
                     failures.append(
                         f"{ref}: 修复 PR #{pr} 仍 OPEN——先合入再 tag，"
                         f"否则 CHANGELOG 声称与 tag 内容劈叉（timertask#217 形态）")
                 else:
-                    print(f"  ⚠ {ref}: 别仓 {r} 的关联 PR #{pr} 仍 OPEN（本仓不判祖先，仅提示）")
+                    print(f"  ⚠ {ref}: 别仓 {pr_repo} 的关联 PR #{pr} 仍 OPEN（本仓不判祖先，仅提示）")
                 continue
             if st.get("state") != "MERGED":
                 continue               # CLOSED 未合：不是修复载体
@@ -1168,8 +1191,8 @@ def check_issue_fix_ancestor(repo: str, repo_root, issues: list[str], failures: 
             if not sha:
                 failures.append(f"{ref}: PR #{pr} 已合但 mergeCommit 读不到——fail closed")
                 continue
-            if r != repo:
-                merged_ok = True       # 跨仓：无法判祖先，合了即认
+            if pr_repo != repo:
+                merged_ok = True       # PR 在别仓：无法判祖先，合了即认
                 continue
             anc = sh(["git", "merge-base", "--is-ancestor", sha, head],
                      repo_root, check=False)
