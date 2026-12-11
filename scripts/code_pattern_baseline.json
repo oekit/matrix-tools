@@ -202,14 +202,6 @@
     {
       "repo": "kitex",
       "file": "internal/e2e/echoserver.go",
-      "rule": "R3",
-      "key": "StartEchoServer",
-      "reason": "存量：e2e 示例服务器的裸 go func ×2（演示代码，非库路径）——燃尽中；改 async.GoSafe 或补 recover",
-      "hint": "go func() {"
-    },
-    {
-      "repo": "kitex",
-      "file": "internal/e2e/echoserver.go",
       "rule": "R2",
       "key": "a0ad8711d484",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
@@ -417,46 +409,6 @@
     },
     {
       "repo": "pkg",
-      "file": "singleflighttest/contract.go",
-      "rule": "R3",
-      "key": "runWaiterCtxCancel",
-      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
-      "hint": "go func() {"
-    },
-    {
-      "repo": "pkg",
-      "file": "singleflighttest/contract.go",
-      "rule": "R3",
-      "key": "runPanic",
-      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
-      "hint": "go func() {"
-    },
-    {
-      "repo": "pkg",
-      "file": "singleflighttest/contract.go",
-      "rule": "R3",
-      "key": "runForget",
-      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
-      "hint": "go func() {"
-    },
-    {
-      "repo": "pkg",
-      "file": "singleflighttest/contract.go",
-      "rule": "R3",
-      "key": "runForgetRace",
-      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
-      "hint": "go func() {"
-    },
-    {
-      "repo": "pkg",
-      "file": "singleflighttest/contract.go",
-      "rule": "R3",
-      "key": "runNilCtx",
-      "reason": "存量：singleflighttest 契约 harness 的裸 go func（非 _test.go，规则只豁免 _test.go）——燃尽中；改 async.GoSafe",
-      "hint": "go func() {"
-    },
-    {
-      "repo": "pkg",
       "file": "urlguard/urlguard.go",
       "rule": "R2",
       "key": "a2a35c7064d2",
@@ -470,14 +422,6 @@
       "key": "c563dcdcba1a",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = s.fireAttempt(ctx, planID, at, 1)"
-    },
-    {
-      "repo": "timertask",
-      "file": "lifecycle.go",
-      "rule": "R3",
-      "key": "DrainWorkers",
-      "reason": "存量：关停排空协程无 recover（崩在关停路径最恶时机）——燃尽中；改 async.GoSafe",
-      "hint": "go func() {"
     },
     {
       "repo": "timertask",
