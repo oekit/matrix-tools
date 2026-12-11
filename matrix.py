@@ -20,7 +20,7 @@ from pathlib import Path
 # gormx/redisx，旧序把 data 排在它们前面（dep_gate 首跑抓到的 2 条声明序漂移，
 # 现以豁免登记挂着）。重排后声明序与编译事实对齐，豁免删除（dep_gate 零豁免）。
 MODULES = [
-    "pkg", "concurrency", "logx", "core", "authx",
+    "pkg", "logx", "concurrency", "core", "authx",
     "metrics", "tracing", "registry",
     "gormx", "redisx", "etcdx", "data", "httpx", "network", "timertask", "middleware", "k8s",
     "nns", "nns-endpoint",
