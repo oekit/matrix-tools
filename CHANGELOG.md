@@ -4,6 +4,15 @@ oekit 模块矩阵的自动化工具：生成器 + 全量审计 + 定时巡检�
 本仓此前无版本化（工具仓，随用随改）；v0.1.0 起建立版本记录，
 以便回执类流程能指向「哪个版本落地了哪次变更」。
 
+## [v0.8.0] — 2026-12-12
+
+- fix(desc): pkg 子包口径 40→41 合 1——seqgate 新增（pkg#766）
+  pkg v0.80.0 把 seqgate 收进公开子包清单（40→41），matrix.py 的 DESC 随之更新
+  （包名清单补 seqgate、说明段补 seqgate 释义），产物 skills/oekit/{modules.md,pkg.md}
+  一并重生成。口径与物理事实一致：干净克隆下 subpkg_claims.truth() 读 pkg 仓
+  算出 actual_n=41（seqgate 在列）。站点侧同步（oekit/oekit.github.io#373）：
+  站点文案对齐到 41 合 1，并把 data/matrix_tools_ref 钉到本版的提交。
+
 ## [v0.7.0] — 2026-12-09
 
 - fix(desc): pkg 子包口径 39→40 合 1——envx 新增（pkg#722）
