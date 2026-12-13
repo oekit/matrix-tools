@@ -17,7 +17,7 @@
   "yi-nology": [
     "agent-memory",
     "argus-service",
-    "bianque",
+    "bianque-service",
     "code-review-service",
     "git-ferry",
     "git-ferry-core",
