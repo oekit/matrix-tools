@@ -137,6 +137,13 @@ HISTORIC_SNAPSHOT_EXEMPT = {
     "logx:sink/v0.1.1",
     "network:v0.7.13",
     "pkg:v0.38.0",
+    # 2026-12-19 并发发版波：authx v0.20.0 / gormx v0.18.0 / redisx v0.21.0 /
+    # kitex v0.12.0 先打 tag 后补版本节（tag 快照不可变）；版本节回填落各仓
+    # main CHANGELOG，快照面按本名单豁免。详见 matrix-tools#428。
+    "authx:v0.20.0",
+    "gormx:v0.18.0",
+    "redisx:v0.21.0",
+    "kitex:v0.12.0",
 }
 
 # 段头匹配：`## [v0.12.6]` / `## [toolgate/v0.12.6]`（允许行尾尾注）。
