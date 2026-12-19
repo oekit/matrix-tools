@@ -502,6 +502,22 @@
       "key": "470ba1b15b41",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = m.afterRun(ctx, r, err, m.Len())"
+    },
+    {
+      "repo": "pkg",
+      "file": "distlock/locallock/locallock.go",
+      "rule": "R4a",
+      "key": "type Option",
+      "reason": "存量：pkg v0.84.0 新引入的单进程 Locker 选项类型，仅在 locallock 包内使用；重命名 LockerOption 属导出 API 变更，留待下一 breaking 窗口整改（matrix-tools#428 漂移修复轮登记）",
+      "hint": "type Option func(*Locker)"
+    },
+    {
+      "repo": "redisx",
+      "file": "kv/local.go",
+      "rule": "R1",
+      "key": "*LocalStore.Close",
+      "reason": "存量：LocalStore 是进程内 KV，Close 为无 ctx 同步清空（无阻塞 IO）；改为 Close(ctx) error 属导出 API 破坏性变更，留待下一 breaking 窗口整改（matrix-tools#428 漂移修复轮登记）",
+      "hint": "func (s *LocalStore) Close()"
     }
   ]
 }
