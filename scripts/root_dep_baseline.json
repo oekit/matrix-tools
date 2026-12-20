@@ -38,7 +38,8 @@
       "github.com/google/uuid",
       "gorm.io/driver/mysql",
       "gorm.io/driver/postgres",
-      "gorm.io/gorm"
+      "gorm.io/gorm",
+      "gorm.io/plugin/dbresolver"
     ],
     "hertz": [
       "github.com/cloudwego/hertz",
