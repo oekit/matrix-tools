@@ -208,14 +208,6 @@
       "hint": "_ = c.Close()"
     },
     {
-      "repo": "logx",
-      "file": "std.go",
-      "rule": "R4b",
-      "key": "NewStdLogger(level)",
-      "reason": "存量：level[0] 只取第一个（len==0 走默认），多传的 level 被静默丢弃——燃尽中；改 for range 或显式单参",
-      "hint": "func NewStdLogger(service string, level ...Level) Logger "
-    },
-    {
       "repo": "middleware",
       "file": "contrib/pprof.go",
       "rule": "R4b",
@@ -278,14 +270,6 @@
       "key": "a2a35c7064d2",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = conn.Close()"
-    },
-    {
-      "repo": "nns-endpoint",
-      "file": "pool.go",
-      "rule": "R4b",
-      "key": "NewGRPCPool(maxSize)",
-      "reason": "存量：maxSize[0] 取值；len>1 已 panic fail-fast（不属静默丢弃，Option 总则①合规），形态同族登记——燃尽中",
-      "hint": "func NewGRPCPool(maxSize ...int) *GRPCPool "
     },
     {
       "repo": "pkg",
@@ -496,28 +480,12 @@
       "hint": "_ = tp.Shutdown(context.Background())"
     },
     {
-      "repo": "workflow",
-      "file": "hook_manager.go",
-      "rule": "R2",
-      "key": "470ba1b15b41",
-      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
-      "hint": "_ = m.afterRun(ctx, r, err, m.Len())"
-    },
-    {
       "repo": "pkg",
       "file": "distlock/locallock/locallock.go",
       "rule": "R4a",
       "key": "type Option",
       "reason": "存量：pkg v0.84.0 新引入的单进程 Locker 选项类型，仅在 locallock 包内使用；重命名 LockerOption 属导出 API 变更，留待下一 breaking 窗口整改（matrix-tools#428 漂移修复轮登记）",
       "hint": "type Option func(*Locker)"
-    },
-    {
-      "repo": "pkg",
-      "file": "kv/local.go",
-      "rule": "R1",
-      "key": "*LocalStore.Close",
-      "reason": "存量：LocalStore 是进程内 KV（pkg v0.85.0 自 redisx/kv 迁入），Close 为无 ctx 同步清空（无阻塞 IO）；改为 Close(ctx) error 属导出 API 破坏性变更，留待下一 breaking 窗口整改（本条目随包迁移自 redisx kv/local.go 同键登记）",
-      "hint": "func (s *LocalStore) Close()"
     }
   ]
 }
