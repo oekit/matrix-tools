@@ -119,7 +119,6 @@
       "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp",
       "go.opentelemetry.io/contrib/instrumentation/runtime",
       "go.opentelemetry.io/contrib/propagators/b3",
-      "go.opentelemetry.io/contrib/propagators/ot",
       "go.opentelemetry.io/otel",
       "go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc",
       "go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp",
