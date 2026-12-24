@@ -4,6 +4,33 @@ oekit 模块矩阵的自动化工具：生成器 + 全量审计 + 定时巡检�
 本仓此前无版本化（工具仓，随用随改）；v0.1.0 起建立版本记录，
 以便回执类流程能指向「哪个版本落地了哪次变更」。
 
+## [v0.9.0] — 2026-12-24
+
+v0.8.0 以来的发版链/门禁/审计工具大版本（76 个 feat/fix）：
+
+**发版链（release_train / gen_releases / gen_matrix_go）**
+- 检查面 G：打 tag 的模块 require 必须是最新已发布版本（#212）——地板旧值焊进发布产物的堵法
+- 检查面 I 的 timeline 取数恒 404 修复——#318 祖先检查此前一直在空跑假绿
+- 嵌套模块发版全套修复：无独立 CHANGELOG 仓形态（logx）、嵌套回执读根面（#208/#214）、多段嵌套提示错（#216）、写回门禁 --all 覆盖嵌套（假干净）
+- 远端 tag 读取加重试（网络抖动不再打死发版后置链）；gen_releases 无 CHANGELOG 仓回退不崩
+- BOM 生成器 Go 地板取不到就报错不兜底假地板（#100）；GitHub Release 对账/回填 + 重渲染工具（#213）
+- CHANGELOG 门禁预校验必须在所属仓目录跑；快照豁免名单登记 7 个手动 tag
+
+**门禁与 breaking 索引**
+- breakingIndex 补信号：独立 **BREAKING** 标记行、路径级移除（refactor 段真 breaking）、信号 G「死路径」客观判据 + oracle 门禁
+- API 生命周期门禁补 replacement 符号存在性校验；跨 org 地板覆盖 yi-nology + 私有仓兜底
+- 地板类断言落到 git 对象层逐字节核验（CHANGELOG 地板声称不再能假发布）
+
+**审计与 DESC 口径**
+- pkg 子包口径四轮追平（31→33 合 1：distlock/reflectx/seqgate/procx）+「N 合 1」数字改由 DESC 派生（写死数字两轮没跟上）
+- count_units 排除 tests 目录（38 vs 37 口径分裂根因）；发版单元 31→32（伞仓独立计）；嵌套模块版本行改由 git tag 推导
+- DESC seqgate 子句追平 kernel#724（「逐字不变」已被 pkg#770 推翻，#776）
+
+**流程工具化**
+- 全 org 铺开 PR 流程（main 禁直推）+ pr_flow.py 收口
+- 迭代流程工具化：并行会话协调 + 发版收尾一条命令 + 波次/地板/关单自动化
+- 归属校验降级为非阻塞提示（实测判据不成立）；consumer 探针按模块前缀比 + 嵌套排除任意深度
+
 ## [v0.8.0] — 2026-12-12
 
 - fix(desc): pkg 子包口径 40→41 合 1——seqgate 新增（pkg#766）
