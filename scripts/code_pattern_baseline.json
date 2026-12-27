@@ -331,14 +331,6 @@
       "repo": "pkg",
       "file": "procx/procx_unix.go",
       "rule": "R2",
-      "key": "2163a13e23fe",
-      "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
-      "hint": "_ = syscall.Kill(-p.Pid, syscall.SIGKILL)"
-    },
-    {
-      "repo": "pkg",
-      "file": "procx/procx_unix.go",
-      "rule": "R2",
       "key": "66dfa09615e5",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = syscall.Kill(t.pid, sig)"
