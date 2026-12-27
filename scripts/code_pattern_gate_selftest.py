@@ -11,6 +11,8 @@
   T2  Close 签名不达标 → R1 违例（签名原文进消息）
   T3  canonical Close + once.Do → 放行
   T4  canonical Close 无守卫 → R1 违例（方法体注释里写「幂等」也不算——剥注释）
+  T17 R1 守卫判据精度：字符串 "closed once" / nonce() / ONCE 常量不算守卫（判红）；
+      closeOnce.Do(func) / CompareAndSwap 算守卫（放行）
   T5  豁免表生效：登记的 (repo,file,符号) 放行，未登记同形签名照红
   T6  `_ =`：裸的判红 / 行内 //nolint 放行 / _test.go 放行 / 生成文件放行
   T7  裸 go func：无 recover 判红 / 有 recover 放行 / concurrency/async 包放行 /
@@ -111,6 +113,60 @@ import "context"
 func (t *Thing) Close(ctx context.Context) error {
 	// 内部 sync.Once 幂等，重复 Close 安全。
 	t.release()
+	return nil
+}
+"""
+
+# 守卫判据只认代码 token：字符串文案 / 无关标识符 / 大写常量都不是守卫
+GUARD_LOOKALIKE_STRING = """package foo
+
+import "context"
+
+func (t *Thing) Close(ctx context.Context) error {
+	log.Info("closed once")
+	return nil
+}
+"""
+
+GUARD_LOOKALIKE_NONCE = """package foo
+
+import "context"
+
+func (t *Thing) Close(ctx context.Context) error {
+	_ = nonce()
+	return nil
+}
+"""
+
+GUARD_LOOKALIKE_CONST = """package foo
+
+import "context"
+
+const ONCE = 1
+
+func (t *Thing) Close(ctx context.Context) error {
+	return wrap(ONCE)
+}
+"""
+
+WITH_CLOSE_ONCE = """package foo
+
+import "context"
+
+func (t *Thing) Close(ctx context.Context) error {
+	t.closeOnce.Do(func() { t.release() })
+	return nil
+}
+"""
+
+WITH_CAS_GUARD = """package foo
+
+import "context"
+
+func (t *Thing) Close(ctx context.Context) error {
+	if t.state.CompareAndSwap(0, 1) {
+		t.release()
+	}
 	return nil
 }
 """
@@ -276,6 +332,25 @@ def t4_missing_guard():
     rc2, r2 = run_fixture({"a.go": GUARD_ONLY_IN_COMMENT})
     case("T4 注释宣称幂等、代码无守卫照样判红（剥注释）",
          rc2 == gate.EXIT_VIOLATION and len(r2.new) == 1, f"rc={rc2} {r2.new}")
+
+
+def t17_once_guard_precision():
+    """R1 守卫判据不能被子串骗过：只有真实 Once / CAS 守卫才放行。"""
+    for name, fixture in (("字符串文案 \"closed once\"", GUARD_LOOKALIKE_STRING),
+                          ("nonce() 标识符", GUARD_LOOKALIKE_NONCE),
+                          ("大写常量 ONCE", GUARD_LOOKALIKE_CONST)):
+        rc, r = run_fixture({"a.go": fixture})
+        r1 = [v for v in r.new if v.rule == "R1"]
+        case(f"T17 {name}不算幂等守卫 ⇒ R1 判红",
+             rc == gate.EXIT_VIOLATION and len(r1) == 1
+             and r1[0].key == "*Thing.Close",
+             f"rc={rc} new={[v.message() for v in r.new]}")
+    for name, fixture in (("closeOnce.Do(func)", WITH_CLOSE_ONCE),
+                          ("CompareAndSwap", WITH_CAS_GUARD)):
+        rc, r = run_fixture({"a.go": fixture})
+        case(f"T17 {name} 是真守卫 ⇒ 放行",
+             rc == gate.EXIT_OK and r.total == 0,
+             f"rc={rc} {[v.message() for v in r.new]}")
 
 
 def t5_exemption_list():
@@ -500,6 +575,7 @@ def main() -> int:
     t2_bad_signature()
     t3_guard_pass()
     t4_missing_guard()
+    t17_once_guard_precision()
     t5_exemption_list()
     t6_underscore_assign()
     t7_go_func()
