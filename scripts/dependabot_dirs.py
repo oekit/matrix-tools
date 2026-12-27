@@ -43,13 +43,18 @@ def gomod_dirs(text: str) -> list[str]:
     """从 dependabot.yml 原文里取出 gomod ecosystem 的 directory 条目。
 
     返回值保留原样（带前导 `/`，如 `/`、`/sink`），由调用方决定怎么拼路径。
+    ecosystem 与 directory 的 YAML 引号都剥——两侧口径不对称会让引号形态的
+    `package-ecosystem` 被当成非 gomod 跳过（门禁静默 fail-open）。
     """
     out: list[str] = []
     ecosystem: str | None = None
     for line in text.splitlines():
         m = _ECOSYSTEM_RE.match(line)
         if m:
-            ecosystem = m.group(1)
+            # YAML 允许给标量加引号（`package-ecosystem: "gomod"`）——与 directory 的
+            # 剥引号口径必须对称：只剥 directory 不剥 ecosystem ⇒ 引号形态的 gomod 被
+            # 当成非 gomod 跳过 ⇒ 两个方向的判据全部静默 fail-open（门禁形同虚设）。
+            ecosystem = m.group(1).strip("\"'")
             continue
         m = _DIRECTORY_RE.match(line)
         if m and ecosystem == "gomod":

@@ -12,6 +12,10 @@ dependabot.yml 没人看**，而它造成的后果是「每周一个红 run、�
      应当误报 → 自测必须抓到。
   2. 「目录必须有 go.mod」被掐 ⇒ 用例 2 应当漏报 → 自测必须抓到。
 
+另有一类**竣工后**的静默退化（非逻辑被掐，而是解析口径破了）：引号只剥
+directory 不剥 ecosystem ⇒ 合法 YAML 的 `"gomod"` 被当非 gomod 跳过 ⇒ 两个
+方向的判据全静默放行。用例 8/9 按住这一形态，退化即转红。
+
 **无副作用、不联网、不依赖工作区布局**：全部用临时目录造 fixture。
 
 用法：python3 scripts/dependabot_dirs_selftest.py
@@ -160,6 +164,41 @@ def main() -> None:
             failures.append(f"用例5 非 gomod 生态被误收：{gomod_dirs(OTHER_ECO)}")
         if gomod_dirs(STALE) != ["/", "/all"]:
             failures.append(f"用例5 解析结果不对：{gomod_dirs(STALE)}")
+
+        # 用例 8（YAML 引号合法形态·双引号）：`package-ecosystem: "gomod"` 仍是
+        # gomod ⇒ 残留目录条目必须照样抓到。只剥 directory 的引号、不剥 ecosystem
+        # 的引号 ⇒ ecosystem 值带引号被当成非 gomod 跳过 ⇒ **整道门禁静默 fail-open**
+        # （登记了不存在的目录不报、嵌套模块没登记也不报）。
+        QUOTED_STALE = STALE.replace(
+            "package-ecosystem: gomod", 'package-ecosystem: "gomod"')
+        if gomod_dirs(QUOTED_STALE) != ["/", "/all"]:
+            failures.append(
+                f"用例8 双引号 ecosystem 被漏收：{gomod_dirs(QUOTED_STALE)}")
+        repo = make_repo(tmp / "c8", QUOTED_STALE, dirs=())
+        problems = check_dirs(repo, QUOTED_STALE)
+        if not any("/all" in x and "不存在的目录" in x for x in problems):
+            failures.append(
+                f"用例8 期望抓到双引号 ecosystem 下的残留目录 /all，实得 {problems}")
+
+        # 用例 9（单引号形态 + 引号包住的非 gomod 生态仍不得误报）
+        SINGLE_QUOTED_STALE = STALE.replace(
+            "package-ecosystem: gomod", "package-ecosystem: 'gomod'")
+        if gomod_dirs(SINGLE_QUOTED_STALE) != ["/", "/all"]:
+            failures.append(
+                f"用例9 单引号 ecosystem 被漏收：{gomod_dirs(SINGLE_QUOTED_STALE)}")
+        QUOTED_OTHER_ECO = OTHER_ECO.replace(
+            "package-ecosystem: github-actions", 'package-ecosystem: "github-actions"').replace(
+            "package-ecosystem: npm", "package-ecosystem: 'npm'")
+        if gomod_dirs(QUOTED_OTHER_ECO) != []:
+            failures.append(
+                f"用例9 引号非 gomod 生态被误收：{gomod_dirs(QUOTED_OTHER_ECO)}")
+
+        # 用例 10：directory 的引号剥离是既有行为，两侧口径必须一致
+        QUOTED_DIR = VALID.replace("directory: /sink", 'directory: "/sink"').replace(
+            "directory: /\n", 'directory: "/"\n')
+        if gomod_dirs(QUOTED_DIR) != ["/", "/sink"]:
+            failures.append(
+                f"用例10 引号 directory 解析结果不对：{gomod_dirs(QUOTED_DIR)}")
 
     if failures:
         print("✗ dependabot 目录门禁自测未过：")
