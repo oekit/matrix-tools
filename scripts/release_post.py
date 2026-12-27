@@ -59,6 +59,75 @@ def _remote_release_exists(repo: str, tag: str) -> bool:
         raise
 
 
+def _short_bom_module(path: str) -> str:
+    prefix = f"github.com/{ORG}/"
+    return path[len(prefix):] if path.startswith(prefix) else path
+
+
+def bom_changelog_section(version: str, prev_version: str | None,
+                          old_gomod: str, new_gomod: str,
+                          today: str | None = None) -> str:
+    """构造 BOM 版本节（CHANGELOG.md 顶部那段）。
+
+    为什么要有它：oekit/oekit#467 起 CI 强制「CHANGELOG 顶部版本节 ↔ matrix.go
+    const Version」一致；但本脚本的 BOM bump 只跑 gen_matrix_go（改 go.mod /
+    matrix.go）⇒ 每次 BOM 发版都把 oekit/oekit main CI 弄红（v0.18.9 /
+    v0.18.10 连续两次，matrix-tools#440）。版本节由**本次 go.mod 实际 diff**
+    推导，不编造未发生的变更。
+    """
+    import datetime
+    from gen_releases import bom_requires
+    cur = bom_requires(new_gomod or "")
+    old = bom_requires(old_gomod or "")
+    bits: list[str] = []
+    for p in sorted(set(cur) | set(old)):
+        name = _short_bom_module(p)
+        if p not in old:
+            bits.append(f"{name} **{cur[p]}**（新增）")
+        elif p not in cur:
+            bits.append(f"{name}（移除，原 **{old[p]}**）")
+        elif cur[p] != old[p]:
+            bits.append(f"{name} **{old[p]} → {cur[p]}**")
+    date = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    if bits:
+        line = (f"- chore(bom): 快照 {version}——{len(bits)} 个模块版本入账："
+                + "、".join(bits)
+                + f"；gen_matrix_go 重新生成 go.mod + matrix.go（{len(cur)} 模块）。")
+    else:
+        prev = f"上一版 {prev_version} " if prev_version else "上一版"
+        line = (f"- chore(bom): 快照 {version}——组合与{prev}一致（{len(cur)} 模块）；"
+                "gen_matrix_go 重新生成 go.mod + matrix.go。")
+    return f"## [{version}] — {date}\n\n{line}"
+
+
+def insert_bom_changelog(text: str, version: str, section: str) -> str:
+    """把版本节插到 CHANGELOG.md 顶部版本节之前；同版本已存在 ⇒ 原样返回（幂等）。"""
+    import re
+    if re.search(r"(?m)^## \[" + re.escape(version) + r"\]", text):
+        return text
+    m = re.search(r"(?m)^## \[", text)
+    body = section.rstrip("\n")
+    if m:
+        before = text[:m.start()].rstrip("\n")
+        after = text[m.start():]
+        return (before + "\n\n" if before else "") + body + "\n\n" + after
+    return text.rstrip("\n") + "\n\n" + body + "\n"
+
+
+def write_bom_changelog(oekit_dir, version: str, prev_version: str | None,
+                        old_gomod: str, new_gomod: str,
+                        today: str | None = None) -> bool:
+    """给 BOM 仓 CHANGELOG.md 顶部写入本版版本节；有改动返回 True（幂等）。"""
+    p = Path(oekit_dir) / "CHANGELOG.md"
+    text = p.read_text(encoding="utf-8") if p.exists() else ""
+    sec = bom_changelog_section(version, prev_version, old_gomod, new_gomod, today)
+    out = insert_bom_changelog(text, version, sec)
+    if out == text:
+        return False
+    p.write_text(out, encoding="utf-8")
+    return True
+
+
 def open_prs_merged(repos: list[str]) -> None:
     for repo in repos:
         pr = open_pr(repo, VERSION_BRANCH)
@@ -204,12 +273,23 @@ def main() -> None:
                           f"（#252 续跑幂等；旧实现此形态永远补不回来）")
                 else:
                     def edit_bom():
+                        names = ("go.mod", "matrix.go", "CHANGELOG.md")
+                        before = {n: ((oekit / n).read_text(encoding="utf-8")
+                                      if (oekit / n).exists() else None) for n in names}
                         r = subprocess.run([sys.executable, str(SCRIPTS / "gen_matrix_go.py"),
                                             "--version", bom_next], capture_output=True, text=True)
                         if r.returncode != 0:
                             raise SystemExit(f"gen_matrix_go 失败：{(r.stderr or r.stdout)[-200:]}")
                         print("  " + (r.stdout.strip() or "").replace("\n", "\n  "))
-                        return ["go.mod", "matrix.go"]
+                        after_gm = ((oekit / "go.mod").read_text(encoding="utf-8")
+                                    if (oekit / "go.mod").exists() else "")
+                        if write_bom_changelog(oekit, bom_next, bom_prev,
+                                               before["go.mod"] or "", after_gm):
+                            print(f"  ✎ CHANGELOG.md 写入 {bom_next} 版本节"
+                                  "（oekit/oekit#467 CI 门禁要求）")
+                        return [n for n in names
+                                if ((oekit / n).read_text(encoding="utf-8")
+                                    if (oekit / n).exists() else None) != before[n]]
 
                     url = land_pr(oekit, BOM_REPO, "chore/bom-follow",
                                   f"chore: BOM {bom_next}（发版后推荐组合更新）",

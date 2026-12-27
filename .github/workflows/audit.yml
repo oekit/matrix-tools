@@ -140,6 +140,8 @@ jobs:
         run: python3 scripts/tag_reachability_selftest.py
       - name: BOM Release 渲染/回填自测（正文从 go.mod 渲染，占位串判出）
         run: python3 scripts/gen_releases_bom_selftest.py
+      - name: BOM bump 写 CHANGELOG 版本节自测（go.mod 实际 diff 生成 / 幂等 / 插到顶部 / edit_bom 接线）
+        run: python3 scripts/release_post_bom_changelog_selftest.py
       - name: 审计假绿自测（崩了≠零漂移 / CI 判退出码+成功标记 / 深层 CHANGELOG 扫得到 / 门禁不可用判红 / 变异自证）
         run: python3 scripts/audit_fail_loud_selftest.py
       - name: 工具链闸门自测（合并回退只在 CLEAN 放行 / CHANGELOG 覆写要 --apply / local_dir 只此一份）
