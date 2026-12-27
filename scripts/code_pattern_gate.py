@@ -93,6 +93,20 @@ def strip_go_comments(text: str) -> str:
     return _GO_TOKEN_RE.sub(_blank, text)
 
 
+def strip_go_literals(text: str) -> str:
+    """把字符串/字符字面量换成等长空格（行号对齐）；注释原样保留。
+
+    R1 的幂等守卫只看**代码**：注释里宣称不算（strip_go_comments），字符串里
+    恰好写着 `"closed once"` 也不算（本函数）——否则日志文案能骗过守卫判据。
+    """
+    def _keep_comments(m: re.Match) -> str:
+        s = m.group(0)
+        if s.startswith("//") or s.startswith("/*"):
+            return s
+        return re.sub(r"[^\n]", " ", s)
+    return _GO_TOKEN_RE.sub(_keep_comments, text)
+
+
 def go_comment_text(text: str) -> str:
     """只留注释、代码换空格（行号对齐）——「文档化豁免注释」「//nolint」的判据面。"""
     def _keep(m: re.Match) -> str:
@@ -301,8 +315,14 @@ def _go_files(root: Path) -> list[Path]:
 _CLOSE_DECL_RE = re.compile(r"^func\s+(?P<recv>\([^)]*\))?\s*Close\s*\(")
 # canonical 签名：单参 context.Context（名 ctx / _ / 省略），返回 error
 _CANON_PARAM_RE = re.compile(r"^(?:(?:ctx|_)\s+)?context\.Context$")
-# 幂等守卫（剥注释后的**代码**里出现才算）：sync.Once 系 / 原子 CAS
-_ONCE_GUARD_RE = re.compile(r"(?i)once|CompareAndSwap|\.Do\s*\(\s*func")
+# 幂等守卫（剥注释与字符串字面量后的**代码 token** 里出现才算）：sync.Once 系 /
+# 原子 CAS。不能用裸 (?i)once 子串判——`nonce()`、`ONCE` 常量、日志文案
+# `"closed once"` 都会被误认成守卫（假绿）。
+_ONCE_GUARD_RE = re.compile(
+    r"\b[A-Za-z0-9_]*Once(?:Func|Value|Values)?\b"  # sync.Once / closeOnce / OnceFunc
+    r"|\bonce\b"                                     # 字段或局部变量 once
+    r"|\bCompareAndSwap\b"                           # 原子 CAS 守卫
+    r"|\.Do\s*\(\s*func")                          # x.Do(func(){...})
 
 # R1-sig 显式豁免表：(repo, 相对文件, 符号) → 理由。
 # 只收三类（逐条写明为什么「现状即正确」，不收「以后再改」）：
@@ -382,7 +402,8 @@ def check_r1(repo: str, rel: str, raw_lines: list[str], code_lines: list[str],
                 hint=hint))
             continue
         # canonical 形态：查幂等守卫（只看代码，注释宣称的不算——data/twolevel 实测）
-        body = strip_go_comments("\n".join(_top_level_body(code_lines, j)))
+        body = strip_go_literals(
+            strip_go_comments("\n".join(_top_level_body(code_lines, j))))
         if _ONCE_GUARD_RE.search(body):
             continue
         out.append(Violation(
