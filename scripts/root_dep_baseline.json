@@ -9,7 +9,7 @@
     "再生成：python3 -c \"...direct_third_party 快照...\"（见 root_dep_gate.py docstring）。"
   ],
   "repos": {
-    "authx": [
+    "kitx": [
       "github.com/go-playground/validator/v10",
       "github.com/golang-jwt/jwt/v5"
     ],

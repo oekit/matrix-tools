@@ -30,9 +30,9 @@ yi-nology 若干 + 伞仓/站点）下 ⇒ 本地必红 30 项假漂移（11 项
 已知边界
 --------
 - `kitx` 是本 org（origin = github.com/oekit/kitx）的**改名前残留克隆**（GitHub 上
-  已 301 重定向到 oekit/authx）⇒ 归属判定把它算本矩阵域 ⇒ 它不在 MODULES ⇒ 判幽灵根。
+  已 301 重定向到 oekit/kitx）⇒ 归属判定把它算本矩阵域 ⇒ 它不在 MODULES ⇒ 判幽灵根。
   ⇒ 这是**真问题**（工作区里躺着一个本 org 的未登记根仓），由 matrix_scope 显式登记
-  `KNOWN_STALE_CLONES`：改名前的目录名 ⇒ 归到它的现名（authx）。
+  `KNOWN_STALE_CLONES`：改名前的目录名 ⇒ 归到它的现名（kitx）。
   ⇒ 登记面是「改名事实」而非「目录名白名单」，每条带改名理由。
 - `bianque` 无 git 仓（第三方 Gitea tarball）⇒ 按第 2 条不计入。
 
@@ -64,7 +64,7 @@ _ORIGIN_PATTERNS = (
 # 每条带理由，便于复核「这条豁免到底豁免了什么」。
 KNOWN_STALE_CLONES: dict[str, tuple[str, str]] = {
     # 目录名: (现名, 理由)
-    "kitx": ("authx", "oekit/kitx 已 301 重定向到 oekit/authx（改名前的残留克隆）"),
+    "authx": ("kitx", "oekit/authx 已 301 重定向到 oekit/kitx（改回 kitx 前的残留克隆）"),
 }
 
 
@@ -128,7 +128,7 @@ def canonical_matrix_dirs(base: Path, org: str = MATRIX_ORG) -> list[Path]:
       - origin 指向 github.com/<org>/* ⇒ 本矩阵域；
       - origin 读不到（第三方 tarball 解压、无 .git）⇒ 按 go.mod 的 module 行
         判定：module 路径属 github.com/<org>/ 才算本矩阵域，否则是第三方件；
-      - 改名前残留克隆（kitx → authx）按**现名**归并，与现名目录去重
+      - 改名前残留克隆（authx → kitx）按**现名**归并，与现名目录去重
         （同名冲突时优先取目录名 == 现名的那个）。
     """
     base = Path(base)

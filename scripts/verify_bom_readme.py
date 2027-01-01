@@ -5,11 +5,11 @@
 
 `matrix.py` 宣称是计数唯一事实源，但 README 的**数字文案**此前不在任何生成器与
 门禁管辖内——单源机制对它完全失效。实测漂移（kitex-examples 11-23 移出 MODULES、
-kitx 改名 authx、pkg 子包 23→38 三轮变更后 README 全没跟上）：
+authx 改回 kitx、pkg 子包 23→38 三轮变更后 README 全没跟上）：
 
   - badge `modules-24`（应 23）；
   - prose「24 个活跃模块仓库」（应 23）；
-  - 架构总览表仍列 kitex-examples（非矩阵模块）、仍链 kitx（已改名 authx）；
+  - 架构总览表仍列 kitex-examples（非矩阵模块）、仍链 kitx；
   - pkg「23 合 1」（真相源 38）；
   - 「108 条 breaking 记录」——易变数硬编码，实测已漂到 199。
 
@@ -22,7 +22,7 @@ README 是最后一个没人守的对外计数面。
      缺 badge 也红（承诺在场——计数声明不许静默消失，同 dep_gate 承诺句纪律）。
   2. **prose 在场且正确**：「N 个活跃模块仓库」的 N == len(MODULES)。
   3. **架构总览表集合**：`## 架构总览` 区块内表格行里的 `github.com/oekit/<name>`
-     链接集合必须与 MODULES **完全相等**（多一个 kitex-examples、少一个 authx
+     链接集合必须与 MODULES **完全相等**（多一个 kitex-examples、少一个 kitx
      都判红）。只认表格行——兼容性表的旧路径链接不在该区块，不受影响。
   4. **合数**：README 里每个「（N 合 1）」按**同行最近的模块链接**归属（与站点
      check_subpackage_counts 同款「最近归属」纪律），N 必须等于提取层真相。

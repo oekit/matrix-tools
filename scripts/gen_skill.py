@@ -56,7 +56,7 @@ SKILL_DIR = MT_ROOT / "skills" / "oekit"
 # 修法：① 数据访问与通信·服务治理**整带对调**（etcdx 实现 registry SPI ⇒
 # 数据访问构建在治理契约之上，方向即为「数据访问带在上」；整带对调保住
 # gen_diagram 行结构与 ARROWS 同行相邻校验）；② logx 下沉基础库带（logx
-# 零 oekit 依赖是纯地基，authx 等 18 仓 require 它——下沉无条件安全）。
+# 零 oekit 依赖是纯地基，kitx 等 18 仓 require 它——下沉无条件安全）。
 # 每个带名仍与成员语义相符；对调后 dep_gate 展示带对账 ⚠ 归零。
 #
 # 2026-12-04 第七轮架构横切审计 Lane5 裁决 5（手写层表派生化）——
@@ -87,7 +87,7 @@ LAYERS: list[tuple[str, list[str]]] = [
     ("数据访问", ["gormx", "redisx", "etcdx", "data", "timertask"]),
     ("通信 · 服务治理", ["httpx", "nns-endpoint", "network", "nns", "registry"]),
     ("可观测性", ["tracing", "metrics"]),
-    ("基础库", ["pkg", "concurrency", "logx", "core", "authx"]),
+    ("基础库", ["pkg", "concurrency", "logx", "core", "kitx"]),
 ]
 
 
@@ -313,9 +313,9 @@ SCENARIOS: list[tuple[str, list[dict]]] = [
          "redline": "组件 Close 统一 `Close(ctx) error` + sync.Once 幂等",
          "mods": ["core", "bootstrap"]},
         {"scene": "ID 生成 / 校验 / 哈希",
-         "use": "`authx`（原 kitx）",
+         "use": "`kitx`（2027-01-01 自 authx 改回 kitx）",
          "tips": "uidgen（Snowflake 单例 + Extract 元数据 / RFC4122 v4）；validator 校验失败 Unwrap 即 BizError 400；hash 非密码学缓存键",
-         "mods": ["authx"]},
+         "mods": ["kitx"]},
         {"scene": "日志后端桥接 / 文件轮转",
          "use": "`logx/sink` · `logx/hlog` · `logx/hertzlog` · `logx/kitexlog`（嵌套模块按需引入）",
          "tips": "文件/轮转/多目标 Sink；logrus/zap/zerolog/slog 四后端桥 hlog；Kitex klog 桥接",

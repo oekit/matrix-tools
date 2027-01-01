@@ -48,7 +48,7 @@ def count_units(repos_dir: str | None = None) -> dict:
                      ⚠️ matrix-tools#396：**只统计属于本矩阵域的仓**（按 origin
                      归属判定，见 scripts/matrix_scope.py）⇒ 共享多 org 工作区里
                      的外来克隆（oagentkit / yi-nology 的仓）不再计入；
-                     改名前残留克隆（kitx → authx）按现名去重，不多算一个根模块。
+                     改名前残留克隆（authx → kitx）按现名去重，不多算一个根模块。
       嵌套模块数    = 12（快照，真相源=verify_release_units.release_unit_count()）（仓根以下任意深度的 go.mod，各自独立发版）
       发版单元总数 = 36（快照，真相源=verify_release_units.release_unit_count()）
                      （伞仓有自己的 tag 与 GitHub Release，v0.1.11 等——下游
@@ -68,7 +68,7 @@ def count_units(repos_dir: str | None = None) -> dict:
     from matrix_scope import scoped_root_dirs, scoped_name
     base = Path(repos_dir).resolve()
     # 按**现名**去重（matrix-tools#396）：同一仓在工作区里可能同时留着改名前后的
-    # 两个目录（kitx → authx）⇒ 不去重会多算一个根模块。
+    # 两个目录（authx → kitx）⇒ 不去重会多算一个根模块。
     _seen_names: set[str] = set()
     _roots: list[Path] = []
     for _p in scoped_root_dirs(base):
