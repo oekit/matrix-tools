@@ -375,9 +375,12 @@ def check_nested_version_correspondence(published: dict, derived: dict[str, dict
     if repos_dir is not None:
         for name, item in sorted(nested_by_repo.items()):
             repo, path = name.split("/", 1)
-            if not (repos_dir / repo / path).is_dir():
+            # 独立模块的物理事实是 **go.mod**，不是目录存在：嵌套模块并回根模块后
+            # 目录仍在（包迁入根模块），只查 is_dir 会把已合并路径误判为「还活着」。
+            if not (repos_dir / repo / path / "go.mod").is_file():
                 problems.append(f"已发布 versions.json 登记了嵌套模块 {name}，"
-                                f"但源码树里该目录已不存在（已撤回？）——矩阵不该登记废弃模块")
+                                f"但源码树里该目录不存在或已无 go.mod（已撤回/已并回根模块？）"
+                                f"——矩阵不该登记非嵌套模块")
     return problems
 
 
