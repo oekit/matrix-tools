@@ -28,7 +28,7 @@
    （本脚本第一版把方向写反了——去查「子仓有没有拖进兄弟的重依赖」——实测被
    数据推翻：那样查等于把嵌套模块的存在意义当成违规。）
 3. **兄弟隔离**：消费某个嵌套单元时，不该把同仓的另一个嵌套单元拖进来。
-   真实分层依赖（如 hertz/crudh 建在 hertz/validatorh 之上）用
+   真实分层依赖（如 registry/nacosimpl 建在 registry/nacos 之上）用
    `DECLARED_SIBLING_DEPS` 显式登记——例外必须声明，不许静默豁免；
    未登记的兄弟拖拽照旧判红。
 4. **一次拉齐**：消费伞仓 `oekit` 时，全部发版单元必须同时在模块图里。
@@ -225,10 +225,9 @@ def check_parent_isolation(child_unit: str, parent_res: dict, base: str) -> list
 # 拖拽照旧判红。与 cross_org_consumers.json 的 pin 同精神：例外显式声明，
 # 静默豁免 = 假干净。
 DECLARED_SIBLING_DEPS: dict[str, tuple[str, ...]] = {
-    # hertz/crudh 是建在 validatorh 校验原语之上的 CRUD 模式层（hertz#402
-    # 拆分时的显式分层：同 train tag 顺序硬约束 validatorh 先于 crudh 即源于
-    # 此）——消费 crudh 就需要校验，validatorh 随行是真实依赖而非意外拖拽。
-    "hertz/crudh": ("hertz/validatorh",),
+    # 2027-01：validatorh 已并回 hertz 根模块（不再是嵌套单元）——crudh 的
+    # validatorh 依赖改由根模块提供，原 hertz/crudh → hertz/validatorh 兄弟声明
+    # 随登记移除。
 
     # registry/nacosimpl 的 ConfigStore 收编 registry/nacos.BridgeHooks 单源
     # （registry#302：Listen/Cancel 是对同一 IConfigClient 的同一对 SDK 调用，

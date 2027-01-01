@@ -49,6 +49,8 @@ NON_MATRIX_ROOTS = {"kitex-examples"}
 #
 # 形状：repo=父仓名 / path=子目录 / module=import 路径 / desc=llms.txt 一行说明。
 # 真相源纪律同 MODULES：这里只声明「有什么」，版本号从 git tag 推导（不手写）。
+# 2027-01 复核：kitex/cmd/thrift2openapi 与 hertz/validatorh 已并回各自根模块
+# （依赖增量实测 0 模块——thriftgo/yaml.v3 与 authx 早已在根依赖图内），登记移除。
 NESTED_MODULES = [
     {"repo": "bootstrap", "path": "nacos", "module": "github.com/oekit/bootstrap/nacos",
      "desc": "bootstrap 的 Nacos/NNS 服务治理接入——以 BootstrapperOption 注入，父仓保持零 Nacos 依赖（v0.3.0 起注册延迟到 App.Ready 之后）"},
@@ -75,8 +77,6 @@ NESTED_MODULES = [
      "desc": "Kitex 的 OpenTelemetry tracing 接入——client/server suite + metainfo 透传（obs-opentelemetry 重依赖隔离在此，kitex 根仓回归零 apache/thrift）"},
     {"repo": "kitex", "path": "istio", "module": "github.com/oekit/kitex/istio",
      "desc": "Kitex 的 xDS / Proxyless / Istio 集成桥接——xDS 资源管理器 + 动态熔断（kitex-contrib/xds 重依赖隔离在此，kitex 根仓回归零 apache/thrift）"},
-    {"repo": "kitex", "path": "cmd/thrift2openapi", "module": "github.com/oekit/kitex/cmd/thrift2openapi",
-     "desc": "thrift IDL（api.* 注解体系）→ OpenAPI 3.0 文档生成器（thriftgo 真 parser，go install 即用）——替换各服务手搓 regex 解析脚本（kitex#124；thrift 解析器依赖隔离在此）"},
     {"repo": "tracing", "path": "gormotel", "module": "github.com/oekit/tracing/gormotel",
      "desc": "GORM 的 OpenTelemetry 追踪插件（db.Use 显式挂载）——gorm/sqlite 重依赖隔离在此，tracing 根模块零数据层依赖（2026-11-28 治理拆分，全矩阵零仓 import）"},
     {"repo": "tracing", "path": "redisotel", "module": "github.com/oekit/tracing/redisotel",
@@ -85,8 +85,6 @@ NESTED_MODULES = [
      "desc": "Hertz RequestContext/Header → core/transport 抽象的适配单源（middleware#177/#180、hertz#216）——cloudwego/hertz 重依赖隔离在此，core 基础层根模块零框架依赖（2026-11-28 治理拆分）"},
     {"repo": "hertz", "path": "crudh", "module": "github.com/oekit/hertz/crudh",
      "desc": "框架无关 CRUD Service 的 hertz HTTP handler 适配（gormx/crud 消费）——gorm/gormx 重依赖隔离在此，hertz 框架仓根零数据层依赖（2026-11-29 治理拆分，hertz#401）"},
-    {"repo": "hertz", "path": "validatorh", "module": "github.com/oekit/hertz/validatorh",
-     "desc": "hertz 请求校验 handler（底层 authx/validator）——authx 身份层重依赖隔离在此，hertz 框架仓根零身份层依赖（2026-11-29 治理拆分，hertz#401）"},
     {"repo": "hertz", "path": "health/redischeck", "module": "github.com/oekit/hertz/health/redischeck",
      "desc": "go-redis 健康检查器（Degraded 软依赖口径）——go-redis 重依赖隔离在此，hertz 框架仓根零 Redis 依赖（2026-11-29 治理拆分，hertz#401；包级隔离自 #216 起升级为模块级）"},
     {"repo": "hertz", "path": "render", "module": "github.com/oekit/hertz/render",
