@@ -40,8 +40,10 @@ NON_MATRIX_ROOTS = {"kitex-examples"}
 # 嵌套的职责是**依赖隔离**，不是「目录组织」——把重依赖（hertz / kitex / go-redis /
 # 阿里云 Nacos SDK / prometheus+otel）关进子模块，父仓根包保持零第三方依赖。
 # issue #37 的架构裁决：**不给它们换位置**（换独立仓隔离效果完全等价，却要付
-# 「全部 import 变更 + 仓库数 24→32」；合并回父仓不可行——Go 的 import 即依赖，
-# 会毁掉零捆绑定位）。
+# 「全部 import 变更 + 仓库数 24→32」）。合并回父仓**一般不可行**——Go 的 import
+# 即依赖，会毁掉零捆绑定位；**例外**：重依赖已全部在根依赖图内（合并依赖增量 0）
+# 时可并回——2027-01 kitex/cmd/thrift2openapi 与 hertz/validatorh 即按此口径并回
+# 并从本登记表移除。
 #
 # 为什么与 MODULES **分开**：MODULES 决定 versions.json 的 latest/matrixDeps 与
 # 依赖地板统计，扩进去会污染那些口径（裁决明令「不动 MODULES 语义」）。
