@@ -53,7 +53,7 @@ SHORT = {
     "tracing": "OpenTelemetry · trace_id",
     "metrics": "Prometheus · 弹性指标族",
     "pkg": f"微工具集 {PKG_CLAIM_N} 合 1",  # N 从 DESC 派生（曾写死 23，与 31→33 一起过期）
-    "authx": "UUID/雪花 · 校验门面",
+    "kitx": "UUID/雪花 · 校验门面",
     "concurrency": "GoSafe · singleflight · retry",
     "core": "config · transport/chain · lifecycle",
 }
@@ -117,7 +117,7 @@ LAYERS = [  # 自顶向下；rows 显式分行（每行芯片从左到右），�
      "plain_note": ["OTel 链路 / 指标", "日志门面 logx 在基础库带（零依赖地基）"]},
     {"name": "基础库", "scheme": "slate",
      "rows": [["pkg", "concurrency", "logx"],
-              ["core", "authx"]]},
+              ["core", "kitx"]]},
 ]
 
 # 芯片间依赖箭头：(from, to, style, 颜色 kind)；h=同行相邻水平，arc=同行经行顶间隙的弧线

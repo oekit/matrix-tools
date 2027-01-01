@@ -8,7 +8,7 @@
   ],
   "entries": [
     {
-      "repo": "authx",
+      "repo": "kitx",
       "file": "authz/authztest/contract.go",
       "rule": "R3",
       "key": "RunStore",
@@ -16,7 +16,7 @@
       "hint": "go func(i int) {"
     },
     {
-      "repo": "authx",
+      "repo": "kitx",
       "file": "authz/authztest/contract.go",
       "rule": "R3",
       "key": "RunRegistry",

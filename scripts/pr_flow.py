@@ -42,7 +42,7 @@ ORG = "oekit"
 
 # 目标仓：len(MODULES) 个模块仓 + 4 个元仓。
 MODULES = [
-    "pkg", "concurrency", "logx", "core", "authx",
+    "pkg", "concurrency", "logx", "core", "kitx",
     "metrics", "tracing", "registry",
     "data", "gormx", "redisx", "etcdx", "httpx", "network", "timertask", "middleware", "k8s",
     "nns", "nns-endpoint",

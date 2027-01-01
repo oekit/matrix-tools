@@ -2,7 +2,7 @@
 """BOM 主仓 README 计数门禁自测：五条判据各有牙齿 + 变异自证。
 
 **为什么要有这个自测**（matrix-tools#339）：README 计数此前零门禁——kitex-examples
-移出 MODULES、kitx 改名 authx、pkg 子包 23→38 三轮变更后 README 全没跟上，
+移出 MODULES、authx 改名 kitx、pkg 子包 23→38 三轮变更后 README 全没跟上，
 badge/prose/架构表/合数四处漂移无人拦。补上的判据必须证明「抓得住自己要防的」：
 
   V1  全对齐夹具（badge/prose=N / 架构表=MODULES / 合数=真相 / 无易变数）
@@ -11,7 +11,7 @@ badge/prose/架构表/合数四处漂移无人拦。补上的判据必须证明�
   V3  badge 整个删掉 ⇒ 也红（承诺在场——计数声明不许静默消失）；
   V4  prose 改成 N+1 ⇒ 精确点名 prose 漂移；
   V5  架构表多一个非矩阵模块链接（kitex-examples 形态）⇒ 点名「多出」；
-  V6  架构表少一个矩阵模块链接（authx 被删形态）⇒ 点名「缺」；
+  V6  架构表少一个矩阵模块链接（kitx 被删形态）⇒ 点名「缺」；
   V7  合数写 23（真相 38，夹具注入）⇒ 点名数字与事实不符；
   V8  合数同行无可归属模块 ⇒ 判红（写法必须紧挨模块链接——与站点「只记账」
       不同：README 是**计数承诺面**，归属不了说明写法本身破坏了承诺结构）；
@@ -64,7 +64,7 @@ def make_readme(*, badge=None, prose=None,
         ("通信 · 服务治理", ["httpx", "nns-endpoint", "network", "nns", "registry"]),
         ("数据访问", ["gormx", "redisx", "etcdx", "data", "timertask"]),
         ("可观测性", ["logx", "tracing", "metrics"]),
-        ("基础库", ["pkg", "concurrency", "core", "authx"]),
+        ("基础库", ["pkg", "concurrency", "core", "kitx"]),
     ]
     badge = N if badge is None else badge
     prose = N if prose is None else prose
@@ -120,7 +120,7 @@ def main() -> int:
         vbr.check_bom_readme = mutated
 
         p_extra = run(make_readme(extra_link="kitex-examples"))
-        p_missing = run(make_readme(drop_module="authx"))
+        p_missing = run(make_readme(drop_module="kitx"))
         check(not p_extra and not p_missing,
               f"变异自证失败：短路集合判据后 V5/V6 仍红（extra={p_extra}, missing={p_missing}）")
         vbr.check_bom_readme = orig
@@ -157,9 +157,9 @@ def main() -> int:
           f"V5 多出 kitex-examples 应点名，实得 {p5}")
 
     # V6 架构表缺矩阵模块
-    p6 = run(make_readme(drop_module="authx"))
-    check(any("缺矩阵模块" in p and "authx" in p for p in p6),
-          f"V6 缺 authx 应点名，实得 {p6}")
+    p6 = run(make_readme(drop_module="kitx"))
+    check(any("缺矩阵模块" in p and "kitx" in p for p in p6),
+          f"V6 缺 kitx 应点名，实得 {p6}")
 
     # V7 合数与事实不符
     p7 = run(make_readme(subpkg_claim="23 合 1"))

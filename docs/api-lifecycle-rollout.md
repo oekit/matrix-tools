@@ -42,7 +42,7 @@
 | kitex | 3 | 14（根 11 + istio/nacosgov/kitexotel 各 1；纯 CLI `cmd/thrift2openapi` 不成册） | 已入 main，待随版发布（2026-12-09） | `kitex/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + 3 库嵌套，含 `--check-compat-doc`） | `kitex/data/matrix_tools_ref`（不可变 SHA） |
 | network | 3 | 7 | 已入 main，待随版发布（2026-12-09） | `network/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `network/data/matrix_tools_ref`（不可变 SHA） |
 | redisx | 3 | 8 | 已入 main，待随版发布（2026-12-09） | `redisx/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `redisx/data/matrix_tools_ref`（不可变 SHA） |
-| authx | 2 | 10 | 已入 main，待随版发布（2026-12-09） | `authx/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `authx/data/matrix_tools_ref`（不可变 SHA） |
+| kitx | 2 | 10 | 已入 main，待随版发布（2026-12-09） | `kitx/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `kitx/data/matrix_tools_ref`（不可变 SHA） |
 | workflow | 2 | 1 | 已入 main，待随版发布（2026-12-09） | `workflow/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `workflow/data/matrix_tools_ref`（不可变 SHA） |
 | data | 1 | 13 | **v0.28.0**（2026-12-08） | `data/.github/workflows/ci.yml` 的 `api-lifecycle` job（含 `--check-compat-doc`） | `data/data/matrix_tools_ref`（不可变 SHA） |
 | nns | 1 | 5（根 4 + nacos 1） | 已入 main，待随版发布（2026-12-09） | `nns/.github/workflows/ci.yml` 的 `api-lifecycle` job（根 + nacos，含 `--check-compat-doc`） | `nns/data/matrix_tools_ref`（不可变 SHA） |
@@ -78,7 +78,7 @@ tag 线。**Go 的嵌套模块规则决定了父模块的 import 图根本到不
 - **第一批（concurrency + logx）**：✅ 已完成（2026-12-06）。
 - **第二批（core + metrics + bootstrap + registry + middleware + tracing）**：✅ 已完成（2026-12-06 ~ 12-09；`data` 亦随 v0.28.0 提前接入）。
 - **第三批（hertz + gormx + kitex + network + redisx）**：✅ 已完成（2026-12-09）。
-- **第四批（authx + workflow + nns）**：✅ 已完成（2026-12-09）；至此全部 18/18 有跨 org 消费方模块（39 份清单）收口归零。
+- **第四批（kitx + workflow + nns）**：✅ 已完成（2026-12-09）；至此全部 18/18 有跨 org 消费方模块（39 份清单）收口归零。
 
 ## 定级不拍脑袋（接入时的两把尺）
 

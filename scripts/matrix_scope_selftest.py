@@ -12,7 +12,7 @@
   S3  origin 读不到（不是 git 仓）⇒ 判不了 ⇒ 不计入（判不了 ≠ 通过，保守方向）
   S4  origin URL 形态多样（https / ssh / git@）⇒ 都解析得出 owner
   S5  scoped_root_dirs：外来 org 目录不进结果
-  S6  scoped_name：改名前残留克隆（kitx）归到现名（authx）
+  S6  scoped_name：改名前残留克隆（authx）归到现名（kitx）
   S7  check_ghost_roots：本 org 未登记目录 ⇒ **仍判红**（过滤只放过外来 org）
   S8  check_ghost_roots：外来 org 目录 ⇒ 不红
   S9  count_units：外来 org 的仓不进 root_gomods / release_units
@@ -88,7 +88,7 @@ def main() -> int:
         check(scoped == ["oekitrepo"], f"S5 scoped_root_dirs 只留本矩阵域（实得 {scoped}）")
 
         # S6：改名前残留克隆归现名
-        check(ms.scoped_name(base / "kitx") == "authx", "S6 改名前克隆归现名（kitx→authx）")
+        check(ms.scoped_name(base / "authx") == "kitx", "S6 改名前克隆归现名（authx→kitx）")
         check(ms.scoped_name(base / "pkg") == "pkg", "S6b 普通仓名不变")
 
         # S7/S8：幽灵根判据（真幽灵仍红 / 外来 org 不红）
@@ -180,11 +180,11 @@ def main() -> int:
         check("otherrepo" not in canon,
               f"S12c 外来 org 不进名单（实得 {canon}）")
 
-        # S12d: 改名前残留克隆按现名去重（kitx 与 authx 只算一个）
+        # S12d: 改名前残留克隆按现名去重（authx 与 kitx 只算一个）
         make_repo(base, "authx", "https://github.com/oekit/authx.git")
         make_repo(base, "kitx", "https://github.com/oekit/kitx.git")
         canon2 = [p.name for p in ms.canonical_matrix_dirs(base)]
-        check(canon2.count("authx") == 1 and "kitx" not in canon2,
+        check(canon2.count("kitx") == 1 and "authx" not in canon2,
               f"S12d 改名前克隆按现名去重（实得 {canon2}）")
 
     print()

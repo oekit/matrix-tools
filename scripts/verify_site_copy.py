@@ -295,7 +295,7 @@ def check_ghost_roots(repos_dir: Path, counts: dict) -> list[str]:
     from matrix_scope import scoped_root_dirs, scoped_name
     problems: list[str] = []
     for p in scoped_root_dirs(repos_dir):
-        # 改名前残留克隆（kitx → authx）按**现名**判定归属（matrix-tools#396）
+        # 改名前残留克隆（authx → kitx）按**现名**判定归属（matrix-tools#396）
         name = scoped_name(p)
         if name in MODULES or name == BOM_REPO or name in NON_MATRIX_ROOTS:
             continue
