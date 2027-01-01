@@ -487,10 +487,13 @@ def nested_versions(repo: str, breaking_by_module: dict[str, list[dict]] | None 
               f" ⇒ 本地产物将缺 hostVersion 字段")
         expected_roots = None
     for p, v in sorted(by_path.items()):
-        # 已被撤回的嵌套模块（tag 还在、目录已删）**不登记**——矩阵说的是
-        # 「现在可按需取用的东西」，登记一个已废弃的模块会让下游装到废弃品
-        # （实测：data/all 已由 data v0.5.0 声明 retract，目录已不存在）。
-        if not (repo_dir(repo, BASE) / p).is_dir():
+        # 已撤回（tag 还在、目录已删）与已并回根模块（目录还在、go.mod 已删）
+        # 的嵌套模块**都不登记**——矩阵说的是「现在可按需取用的东西」，登记
+        # 一个已废弃/已合并的模块会让下游装到废弃品或撞同包 ambiguous import。
+        # 实测：data/all 已由 data v0.5.0 声明 retract（目录不存在）；
+        # kitex/cmd/thrift2openapi 与 hertz/validatorh 已并回根模块（目录仍在但
+        # 不再有 go.mod，2027-01 复核依赖增量 0）。
+        if not (repo_dir(repo, BASE) / p / "go.mod").is_file():
             continue
         item: dict = {"path": p, "latest": v,
                       "breakingIndex": list(breaking_by_module.get(p, []))}

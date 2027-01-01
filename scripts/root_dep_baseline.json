@@ -63,9 +63,12 @@
       "github.com/bytedance/gopkg",
       "github.com/cloudwego/gopkg",
       "github.com/cloudwego/kitex",
+      "github.com/cloudwego/thriftgo",
       "github.com/kitex-contrib/monitor-prometheus",
       "github.com/kitex-contrib/resolver-dns",
-      "github.com/prometheus/client_golang"
+      "github.com/prometheus/client_golang",
+      "go.opentelemetry.io/otel/trace",
+      "gopkg.in/yaml.v3"
     ],
     "logx": [],
     "metrics": [

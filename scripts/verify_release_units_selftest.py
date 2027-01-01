@@ -355,6 +355,28 @@ def case_D8_underivable_module_must_not_vanish() -> None:
                 f"D8c: 推不出来的模块在产物里的任意错值都必须被抓（实际 {problems}）")
 
 
+# ── 用例 D9：目录仍在但 go.mod 已删（并回根模块）→ 不能当「嵌套模块还活着」──
+def case_D9_merged_dir_without_gomod_must_red() -> None:
+    """并回根模块后目录仍在（包迁入根模块）但 go.mod 已删 ⇒ 再登记必须判红。
+
+    只查 is_dir 会把 hertz/validatorh、kitex/cmd/thrift2openapi 这类
+    「并回根模块」路径误判为还活着（2027-01 合并后的盲区）。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        repos = Path(td)
+        sub = repos / "logx" / "hlog"
+        sub.mkdir(parents=True)
+        (sub / "go.mod").write_text("module example.invalid/logx/hlog\n", encoding="utf-8")
+        published = _published(("hlog", "v0.3.3", "v0.20.2"))
+        derived = _derived("logx/hlog", "v0.3.3", "v0.20.2")
+        ok = vru.check_nested_version_correspondence(published, derived, repos)
+        _record("D9a", not ok, f"D9a: go.mod 在场时必须零问题（实得 {ok}）")
+        (sub / "go.mod").unlink()  # 目录保留（包已在根模块）
+        bad = vru.check_nested_version_correspondence(published, derived, repos)
+        _record("D9b", bool(bad) and any("logx/hlog" in p and "go.mod" in p for p in bad),
+                f"D9b: 目录仍在但 go.mod 已删 ⇒ 必须判红（实得 {bad}）")
+
+
 def run_suite() -> None:
     case_L0_legal_fixture_has_no_problem()
     case_L1_umbrella_install_line_removed_must_red()
@@ -369,6 +391,7 @@ def run_suite() -> None:
     case_D6_equal_and_verifiable_must_be_green()
     case_D7_derived_but_not_published_still_red()
     case_D8_underivable_module_must_not_vanish()
+    case_D9_merged_dir_without_gomod_must_red()
 
 
 # ── 变异体（--mutate）────────────────────────────────────────────────────────
@@ -432,12 +455,32 @@ def _mutant_oracle_C(hole: str):
         if repos_dir is not None:
             for name, item in sorted(nested_by_repo.items()):
                 repo, path = name.split("/", 1)
-                if not (repos_dir / repo / path).is_dir():
+                if not (repos_dir / repo / path / "go.mod").is_file():
                     problems.append(f"已发布 versions.json 登记了嵌套模块 {name}，"
-                                    f"但源码树里该目录已不存在（已撤回？）")
+                                    f"但源码树里该目录不存在或已无 go.mod（已撤回/已并回根模块？）")
         return problems
 
     return mutated
+
+
+def _mutate_oracle_C_dir_only():
+    """变异体 M4：oracle C 退回「只查 is_dir」旧写法（并回根模块目录仍在 ⇒ 假绿）。"""
+    orig = vru.check_nested_version_correspondence
+
+    def dir_only(published, derived, repos_dir=None):
+        problems = orig(published, derived, None)
+        if repos_dir is not None:
+            for mod in published.get("modules", []):
+                for item in mod.get("nested") or []:
+                    name = f"{mod['module']}/{item['path']}"
+                    repo, path = name.split("/", 1)
+                    if not (repos_dir / repo / path).is_dir():
+                        problems.append(f"已发布 versions.json 登记了嵌套模块 {name}，"
+                                        f"但源码树里该目录已不存在（已撤回？）")
+        return problems
+
+    vru.check_nested_version_correspondence = dir_only
+    return [("check_nested_version_correspondence", orig)]
 
 
 def _mutate_oracle_C_no_reverse_diff():
@@ -464,6 +507,8 @@ MUTATIONS = [
      _mutate_oracle_C_no_reverse_diff, {"D3", "D4"}),
     ("oracle C 退回旧写法：hostVersion 推导不出 ⇒ 整条静默跳过",
      _mutate_oracle_C_skip_host_none, {"D5"}),
+    ("oracle C 退回旧写法：目录存在性只看 is_dir（并回根模块目录仍在 ⇒ 假绿）",
+     _mutate_oracle_C_dir_only, {"D9b"}),
 ]
 
 

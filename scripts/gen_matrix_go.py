@@ -56,8 +56,12 @@ ORG = "oekit"
 MODULE_PATH = f"github.com/{ORG}/{ORG}"
 BOM_GO = "1.26.0"  # 矩阵最高 go 地板（hertz/kitex 等 1.26 生态豁免仓决定）
 
-# 已废弃的嵌套模块（tag 还在、模块不再发版，不进 BOM）
-SKIP_NESTED = {("data", "all")}
+# 已废弃 / 已并回根模块的嵌套模块（tag 还在、模块不再独立发版，不进 BOM）
+SKIP_NESTED = {
+    ("data", "all"),                      # v0.5.0 起 retract（目录已删）
+    ("kitex", "cmd/thrift2openapi"),      # 2027-01 并回根模块（依赖增量 0；go.mod 删除）
+    ("hertz", "validatorh"),              # 2027-01 并回根模块（依赖增量 0；go.mod 删除）
+}
 NESTED_ONLY_TAGS = re.compile(r"^((?:[^/]+/)*[^/]+)/v\d+\.\d+\.\d+$")
 
 # ---------- 子进程退出码契约（audit.py 按这个分类，不靠猜消息） ----------
