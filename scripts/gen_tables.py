@@ -11,7 +11,7 @@ import re
 import sys
 
 sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
-from matrix import MODULES, NON_MATRIX_ROOTS, DESC, repo_dir, ensure_clean_all, sibling_deps, sh  # noqa: E402
+from matrix import MODULES, NON_MATRIX_ROOTS, FROZEN_ROOTS, DESC, repo_dir, ensure_clean_all, sibling_deps, sh  # noqa: E402
 
 BASE = os.path.abspath(os.environ.get("MATRIX_BASE", os.path.join(os.path.dirname(__file__), "..", "..")))
 PUSH = "--push" in sys.argv
@@ -74,6 +74,10 @@ def count_units(repos_dir: str | None = None) -> dict:
     for _p in scoped_root_dirs(base):
         _n = scoped_name(_p)
         if _n in _seen_names:
+            continue
+        if _n in FROZEN_ROOTS:
+            # 已并回冻结的旧顶层仓（2027-01-02 三条 RFC）：归档只读，不属于矩阵，
+            # 不进根 go.mod/嵌套计数（否则本地工作区比 CI 多算冻结克隆，假红）。
             continue
         _seen_names.add(_n)
         _roots.append(_p)

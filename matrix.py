@@ -40,6 +40,11 @@ MODULES = [
 # 跑必红，CI 克隆不含它所以一直侥幸绿）。两个消费方都读本表，别再写死。
 NON_MATRIX_ROOTS = {"kitex-examples"}
 
+# 已并回冻结的旧顶层仓（2027-01-02 三条 RFC）：仓已在 GitHub 归档只读、tag 冻结
+# （workflow v0.14.4、timertask v0.6.11），不再发版。本地克隆可留在工作区，但**不属于矩阵**：
+# 不进根 go.mod 计数、不进嵌套模块扫描、不判幽灵根（与 NON_MATRIX_ROOTS 同口径豁免）。
+FROZEN_ROOTS = {"workflow", "timertask"}
+
 # 嵌套模块清单（matrix-tools#37；个数勿手写——len(NESTED_MODULES) 即口径）
 #
 # 嵌套的职责是**依赖隔离**，不是「目录组织」——把重依赖（hertz / kitex / go-redis /

@@ -320,9 +320,9 @@ def main() -> int:  # pragma: no cover —— standalone 跑法：python3 script
     import sys as _sys
     _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from matrix_scope import canonical_matrix_dirs
-    from matrix import NON_MATRIX_ROOTS
+    from matrix import NON_MATRIX_ROOTS, FROZEN_ROOTS
     repos = [p.name for p in canonical_matrix_dirs(Path(base))
-             if p.name not in NON_MATRIX_ROOTS]
+             if p.name not in NON_MATRIX_ROOTS and p.name not in FROZEN_ROOTS]
     result = run(base, repos)
     for u in result.unreadable:
         print(f"unreadable: {u}")
