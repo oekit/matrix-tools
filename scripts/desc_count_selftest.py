@@ -9,9 +9,12 @@
 矩阵表 == DESC」⇒ 两边**一起过期**时它照样通过 ⇒ 这类漂移必须拿**仓里的真实
 目录**当第三只眼。
 
-本自测断言两件事：
+本自测断言三件事：
   1. DESC 里声明的合 1 数字 == 该仓实际公开子包数；
-  2. DESC 里列出的包名集合 == 该仓实际公开子包名集合（顺序不计）。
+  2. DESC 里列出的包名集合 == 该仓实际公开子包名集合（顺序不计）；
+  3. 各仓自己的 README.md / AGENTS.md 文面里的「N 合 1」也 == 该仓实际公开子包包数
+     （2027-01-02 补：仓内文面此前从无人扫，pkg README 顶行长期停在「42 合 1」
+     而 DESC/AGENTS 已是「44 合 1」——已修 pkg#998）。
 
 **无副作用、不联网**：只读本地仓目录；矩阵检出根由 MATRIX_BASE / 脚本位置推导。
 
@@ -25,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # matrix.py 在仓根（不在 scripts/）⇒ sys.path 要指向仓根
 sys.path.insert(0, str(HERE.parent))
-from matrix import DESC, MODULES  # noqa: E402
+from matrix import DESC, MODULES, repo_dir  # noqa: E402
 # 子包口径的**提取层**（2026-11-23 起）：CLAIM_RE 与 public_subpackages 只在
 # subpkg_claims.py 里实现一次，本自测与站点门禁共用同一份提取结果 ⇒
 # 两张判定面不可能各算各的（详见该文件头注）。
@@ -41,6 +44,7 @@ def main() -> int:
     failures: list[str] = []
     checked = 0
     skipped: list[str] = []
+    actual_counts: dict[str, int] = {}
 
     applicable = 0
     for repo in MODULES:
@@ -58,6 +62,7 @@ def main() -> int:
             skipped.append(repo)
             continue
         checked += 1
+        actual_counts[repo] = len(actual)
         if claimed_n != len(actual):
             failures.append(
                 f"{repo}: DESC 声明「{claimed_n} 合 1」，实际公开子包 {len(actual)} 个"
@@ -87,6 +92,37 @@ def main() -> int:
               f"实际只核对 {checked} 个（缺检出：{sorted(skipped)}）"
               "——事实源不全 ≠ 通过；补齐兄弟仓检出后重跑（matrix-tools#254）。")
         return 2
+    # ★ 仓内文面的「N 合 1」也必须等于事实（2027-01-02 补）：
+    #   此前只有 ①DESC↔物理事实 ②站点手写面 被钉住，**各仓自己 README 的顶行**
+    #   无人守着——pkg README 顶行长期停在「42 合 1」（还漏列 kv/redact），而
+    #   DESC / AGENTS.md 都是 44 合 1，门禁一声不响（2027-01-02 实测，已修 pkg#998）。
+    #   归属：行内出现哪个声明仓的名字就归它；行内没出现且唯一声明仓 ⇒ 兜底归它；
+    #   归属不明 ⇒ 不判（猜错 = 假红，比不判更糟）。
+    for repo in MODULES:
+        try:
+            rd = repo_dir(repo)
+        except Exception:  # noqa: BLE001 — 兄弟仓未检出 ⇒ 跳过（checked!=applicable 已拦）
+            continue
+        for fn in ("README.md", "AGENTS.md"):
+            fp = rd / fn
+            if not fp.exists():
+                continue
+            for ln, line in enumerate(
+                    fp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                for m2 in subpkg_claims.COUNT_RE.finditer(line):
+                    n = int(m2.group(1))
+                    hits = [c for c in actual_counts if c in line]
+                    if len(hits) == 1:
+                        target = hits[0]
+                    elif not hits and len(actual_counts) == 1:
+                        target = next(iter(actual_counts))
+                    else:
+                        continue
+                    if n != actual_counts[target]:
+                        failures.append(
+                            f"{repo}/{fn}:{ln} 「{n} 合 1」≠ {target} 实际公开子包 "
+                            f"{actual_counts[target]} 个 ⇒ 仓内文面与事实两套口径")
+
     if failures:
         print("✗ DESC 子包口径自测未过：")
         for f in failures:
