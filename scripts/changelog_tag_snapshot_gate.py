@@ -58,6 +58,13 @@ EXIT_OK, EXIT_DRIFT, EXIT_UNAVAILABLE = 0, 1, 2
 HISTORIC_SNAPSHOT_EXEMPT = {
     "logx:hertzlog/v0.1.0",
     "logx:sink/v0.1.0",
+    # 2027-01-02 并发发版漏 CHANGELOG（oekit/matrix-tools#448）：4 个 tag 打在
+    # 版本节提交之前，快照顶部停在上一版；main 已补档（kitx#436、httpx#491 等），
+    # tag 快照冻结 ⇒ 豁免。
+    "pkg:v0.95.1",
+    "kitx:v0.27.1",
+    "httpx:v0.21.5",
+    "middleware:v0.35.1",
     # 2026-12-01 外部审计批（oekit/oekit#262 治理尾波）：以下 tag 为手动打 tag
     # （未经 release_train 版本节写入），快照顶部停在上一版——tag 不可删改，
     # 版本节回填落 main CHANGELOG（#151 先例），快照面按本名单豁免。
