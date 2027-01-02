@@ -144,6 +144,18 @@ HISTORIC_SNAPSHOT_EXEMPT = {
     "gormx:v0.18.0",
     "redisx:v0.21.0",
     "kitex:v0.12.0",
+    # 2027-01-02 并发发版波：pkg v0.95.1 / middleware v0.35.1 先打 tag 后补版本节
+    # （tag 快照不可变）；版本节回填落各仓 main CHANGELOG，快照面按本名单豁免。
+    # 详见 matrix-tools#234 口径与本轮 pkg#1001 / middleware#538 回填 PR。
+    "pkg:v0.95.1",
+    "middleware:v0.35.1",
+    # 同波其余 4 个 tag（matrix-tools#448 / #449）：版本节已回填各仓 main
+    # （kitx#436、httpx#491、gormx CHANGELOG 已在 main、network#429），
+    # tag 快照冻结不可变 ⇒ 豁免。
+    "kitx:v0.27.1",
+    "httpx:v0.21.5",
+    "gormx:v0.24.2",
+    "network:v0.19.7",
 }
 
 # 段头匹配：`## [v0.12.6]` / `## [toolgate/v0.12.6]`（允许行尾尾注）。
