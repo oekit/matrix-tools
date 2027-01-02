@@ -637,7 +637,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         outdir = Path(args.out)
         outdir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        # UTC 日期 + 时分：只按日期会在「同 UTC 日的两轮」互相覆盖
+        # （00:00 CST = 前一日 16:00Z、06:00 CST = 前一日 22:00Z ⇒ 同一日期戳），
+        # 上一轮的落盘战报会被后一轮静默盖掉。带 HHMM 后每轮各自成档。
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
         md_path = outdir / f"{args.org}-issues-{stamp}.md"
         js_path = outdir / f"{args.org}-issues-{stamp}.json"
         md_path.write_text(render_md(res), encoding="utf-8")
