@@ -392,40 +392,40 @@
       "hint": "_ = conn.Close()"
     },
     {
-      "repo": "timertask",
-      "file": "cron/cron.go",
+      "repo": "concurrency",
+      "file": "timertask/cron/cron.go",
       "rule": "R2",
       "key": "c563dcdcba1a",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = s.fireAttempt(ctx, planID, at, 1)"
     },
     {
-      "repo": "timertask",
-      "file": "redis/redis.go",
+      "repo": "concurrency",
+      "file": "timertask/redis/redis.go",
       "rule": "R2",
       "key": "72ca57500c86",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = bestEffortRedisTimeout(\"requeue_claim_shutdown\", requeueShutdownWindow, func(ctx context.Context"
     },
     {
-      "repo": "timertask",
-      "file": "redis/redis.go",
+      "repo": "concurrency",
+      "file": "timertask/redis/redis.go",
       "rule": "R2",
       "key": "0837afbdd67b",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = bestEffortRedisTimeout(\"get_retry_count\", bestEffortTimeout, func(callCtx context.Context) error"
     },
     {
-      "repo": "timertask",
-      "file": "redis/redis.go",
+      "repo": "concurrency",
+      "file": "timertask/redis/redis.go",
       "rule": "R2",
       "key": "267f396ad5cd",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
       "hint": "_ = bestEffortRedisTimeout(op, bestEffortTimeout, fn)"
     },
     {
-      "repo": "timertask",
-      "file": "redis/redis_reliable.go",
+      "repo": "concurrency",
+      "file": "timertask/redis/redis_reliable.go",
       "rule": "R2",
       "key": "624a3f8c78ad",
       "reason": "存量：`_ =` 忽略返回值（本规则保守全量入基线）——燃尽中；新代码用 //nolint:errcheck // 理由",
