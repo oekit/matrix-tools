@@ -39,7 +39,8 @@
       "gorm.io/driver/mysql",
       "gorm.io/driver/postgres",
       "gorm.io/gorm",
-      "gorm.io/plugin/dbresolver"
+      "gorm.io/plugin/dbresolver",
+      "modernc.org/sqlite"
     ],
     "hertz": [
       "github.com/cloudwego/hertz",
