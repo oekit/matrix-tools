@@ -60,9 +60,9 @@ def make_readme(*, badge=None, prose=None,
     badge/prose 缺省 None → 取 N（对齐夹具）；传 MISSING 表示该元素整段不出现。
     """
     rows = [
-        ("应用引导 · 框架生态", ["bootstrap", "hertz", "kitex", "middleware", "workflow", "k8s"]),
+        ("应用引导 · 框架生态", ["bootstrap", "hertz", "kitex", "middleware", "k8s"]),
         ("通信 · 服务治理", ["httpx", "nns-endpoint", "network", "nns", "registry"]),
-        ("数据访问", ["gormx", "redisx", "etcdx", "data", "timertask"]),
+        ("数据访问", ["gormx", "redisx", "etcdx", "data"]),
         ("可观测性", ["logx", "tracing", "metrics"]),
         ("基础库", ["pkg", "concurrency", "core", "kitx"]),
     ]
