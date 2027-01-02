@@ -444,11 +444,31 @@ def case_C6_single_source_and_flat_copy(gmg=gen_matrix_go) -> None:
               and "const matrixBreakingTotal = 2" in src)
     # 派生索引在 init 构建、Matrix 平铺拷贝（三索引切片钉死容量）
     shape = ("func init()" in src
+             and "copy(out, matrixSnapshot)" in src
              and "flat := make([]Breaking, matrixBreakingTotal)" in src
-             and "m.Breaking = flat[off : off+n : off+n]" in src
+             and "out[i].Breaking = flat[off : off+n : off+n]" in src
              and "breakingModulesSnapshot = append(breakingModulesSnapshot, m.Path)" in src)
     ok = once and consts and shape
     _record("C6", ok, f"单源/平铺分配形态缺失：once={once} consts={consts} shape={shape}")
+
+
+def case_C7_versions_static_entries_and_append_copy(gmg=gen_matrix_go) -> None:
+    """Versions() 静态 (path,version) 表拷贝 + copyBreaking append 形态：
+    表格与 matrixSnapshot 同源生成，热路径不迭代包内 map（零 import 约束）。"""
+    mods = _fixture_modules()
+    src = gmg.render(mods, "v0.2.0", "2026-01-01T00:00:00Z")["matrix.go"]
+    entry_type = ("type versionEntry struct {" in src
+                  and "var versionEntries = [...]versionEntry{" in src)
+    entries_ok = ('{"github.com/oekit/boot", "v0.6.8"},' in src
+                  and '{"github.com/oekit/boot/obs", "v0.2.14"},' in src)
+    vers_ok = ("for i := range versionEntries {" in src
+               and "out[versionEntries[i].path] = versionEntries[i].version" in src
+               and "range versionsSnapshot" not in src)
+    copy_ok = "return append([]Breaking(nil), in...)" in src
+    ok = entry_type and entries_ok and vers_ok and copy_ok
+    _record("C7", ok,
+            f"静态表/append 形态缺失：type={entry_type} entries={entries_ok} "
+            f"vers={vers_ok} copy={copy_ok}")
 
 
 CONSUMER_MAIN = textwrap.dedent("""
@@ -741,6 +761,8 @@ CASES = [
      case_C5_old_api_shape_no_longer_compiles, ["C5"]),
     ("C6 生成产物单源化 + Matrix 平铺分配 + BreakingModules 预构建",
      case_C6_single_source_and_flat_copy, ["C6"]),
+    ("C7 Versions 静态表拷贝 + copyBreaking append",
+     case_C7_versions_static_entries_and_append_copy, ["C7"]),
     ("G1 #294：纯幽灵子路径 ⇒ 跳过不进 BOM（不硬失败）",
      case_G1_pure_ghost_subpath_not_enumerated, ["G1"]),
     ("G2 #294：幽灵 tag 跳过、同子路径回退真 tag（牙齿：旧写法选幽灵）",
