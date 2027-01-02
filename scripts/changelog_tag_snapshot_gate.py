@@ -65,6 +65,10 @@ HISTORIC_SNAPSHOT_EXEMPT = {
     "kitx:v0.27.1",
     "httpx:v0.21.5",
     "middleware:v0.35.1",
+    # 同批追加（oekit/matrix-tools#448）：当日并发发版续发的 gormx v0.24.2、
+    # network v0.19.7 同形态（main 已补档），tag 快照冻结 ⇒ 豁免。
+    "gormx:v0.24.2",
+    "network:v0.19.7",
     # 2026-12-01 外部审计批（oekit/oekit#262 治理尾波）：以下 tag 为手动打 tag
     # （未经 release_train 版本节写入），快照顶部停在上一版——tag 不可删改，
     # 版本节回填落 main CHANGELOG（#151 先例），快照面按本名单豁免。
@@ -156,6 +160,10 @@ HISTORIC_SNAPSHOT_EXEMPT = {
     # 详见 matrix-tools#234 口径与本轮 pkg#1001 / middleware#538 回填 PR。
     "pkg:v0.95.1",
     "middleware:v0.35.1",
+    # 同批追加（oekit/matrix-tools#448）：当日并发发版续发的 gormx v0.24.2、
+    # network v0.19.7 同形态（main 已补档），tag 快照冻结 ⇒ 豁免。
+    "gormx:v0.24.2",
+    "network:v0.19.7",
     # 同波其余 4 个 tag（matrix-tools#448 / #449）：版本节已回填各仓 main
     # （kitx#436、httpx#491、gormx CHANGELOG 已在 main、network#429），
     # tag 快照冻结不可变 ⇒ 豁免。
