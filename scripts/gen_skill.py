@@ -83,7 +83,7 @@ SKILL_DIR = MT_ROOT / "skills" / "oekit"
 #   手写语义分组（#337 带语义），其与 MODULES 的交错是已知结构事实——
 #   成员面漂移由 check_drift/audit 重渲染比对管（渲染不变量见 selftest）。
 LAYERS: list[tuple[str, list[str]]] = [
-    ("应用引导 · 框架生态", ["bootstrap", "hertz", "kitex", "middleware", "workflow", "k8s"]),
+    ("应用引导 · 框架生态", ["bootstrap", "hertz", "kitex", "middleware", "k8s"]),
     ("数据访问", ["gormx", "redisx", "etcdx", "data", "timertask"]),
     ("通信 · 服务治理", ["httpx", "nns-endpoint", "network", "nns", "registry"]),
     ("可观测性", ["tracing", "metrics"]),
@@ -178,9 +178,9 @@ SCENARIOS: list[tuple[str, list[dict]]] = [
          "redline": "失权与 ctx 取消并存时失权优先上抛 ErrLostLeadership",
          "mods": ["k8s"]},
         {"scene": "组合式流程编排",
-         "use": "`workflow`",
-         "tips": "串行/并行/异步/条件分支 + Hook AOP",
-         "mods": ["workflow"]},
+         "use": "`core/workflow`",
+         "tips": "串行/并行/异步/条件分支 + Hook AOP（2027-01 自 oekit/workflow 并回 core）",
+         "mods": ["core"]},
         {"scene": "实时消息通道（WebSocket 房间广播 / NATS）",
          "use": "`network/wsutil`（广播原语）+ `network/nats`（JetStream）；轻量连接与 MQ 抽象 `network/conn` `network/mq`",
          "tips": "wsutil 房间广播背压安全（慢连接超时跳过，不拖死循环）+ 单连接有界 `Outbox`（唯一写者，慢消费者不阻塞发送方）；NATS 客户端嵌入式测试友好",

@@ -38,7 +38,6 @@ SHORT = {
     "kitex": "治理热更 · BizError 桥接 · xDS 熔断",
     "middleware": "标准栈 · contrib 桥接",
     "k8s": "客户端构建 · Lease 选主",
-    "workflow": "串行/并行/异步编排 · Hook",
     "httpx": "LB · 熔断/重试 · OTel 透传",
     "nns-endpoint": "per-service 熔断 · 换实例重试",
     "network": "WS/NATS/MQ · 连接工具",
@@ -100,7 +99,7 @@ LAYERS = [  # 自顶向下；rows 显式分行（每行芯片从左到右），�
     # 基础库带（零 oekit 依赖的纯地基，18 仓 require 它）。整带对调保住 rows 结构
     # 与 ARROWS 同行相邻校验；对调后 dep_gate 展示带对账 ⚠ 归零。
     {"name": "应用引导 · 框架生态", "scheme": "indigo",
-     "rows": [["k8s", "workflow"],
+     "rows": [["k8s"],
               ["hertz", "bootstrap", "middleware", "kitex"]],
      "note": ["hertz.RunServer / kitex.RunServer → bootstrap 组合根",
               "统一组合与优雅关停：排空连接 → 释放资源"],
