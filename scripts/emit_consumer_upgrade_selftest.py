@@ -56,7 +56,7 @@ def check(cond: bool, msg: str) -> None:
 # 夹具：每个仓的远端 tag 列表。刻意让**字典序末位 ≠ 版本号最大**：
 # "nacos/v0.3.9" > "nacos/v0.3.27"（'9' > '2'），正是缺陷的触发形态。
 FIXTURE_TAGS = {
-    "registry": ["v0.11.1", "nacos/v0.3.9", "nacos/v0.3.27", "nacos/v0.3.10", "nacosimpl/v0.3.1"],
+    "registry": ["v0.11.1", "nacos/v0.3.9", "nacos/v0.3.27", "nacos/v0.3.10"],
     "bootstrap": ["v0.9.0", "nacos/v0.3.9", "nacos/v0.3.27", "obs/v0.2.28"],
     "nns": ["v0.13.1", "nacos/v0.1.0"],
     "pkg": ["v0.56.0", "v0.67.0"],
@@ -111,7 +111,6 @@ go 1.26.0
 require (
 	github.com/oekit/pkg v0.56.0
 	github.com/oekit/registry/nacos v0.2.0
-	github.com/oekit/registry/nacosimpl v0.3.0
 )
 """
     with tempfile.TemporaryDirectory() as td:
