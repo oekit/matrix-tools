@@ -430,6 +430,27 @@ def case_H1_line_comment_documents_truncation(gmg=gen_matrix_go) -> None:
             f"trunc={ok_trunc} source={ok_source} 注释段={m[:200]!r}")
 
 
+def case_C6_single_source_and_flat_copy(gmg=gen_matrix_go) -> None:
+    """生成产物单源化 + 分配优化：派生索引由 init 从 matrixSnapshot 构建、
+    Matrix 平铺一次分配 Breaking、BreakingModules 预构建只克隆。"""
+    mods = _fixture_modules()
+    src = gmg.render(mods, "v0.2.0", "2026-01-01T00:00:00Z")["matrix.go"]
+    # 单源：每条 breaking 原文只出现一次（不再在 matrixSnapshot 与
+    # breakingSnapshot 两个字面量里各生成一份）
+    once = (src.count('Line: "宿主根模块的破坏性变更"') == 1
+            and src.count('Line: "嵌套模块自己的破坏性变更"') == 1)
+    # 生成期常量与实际条目数一致
+    consts = ("const matrixBreakingModules = 2" in src
+              and "const matrixBreakingTotal = 2" in src)
+    # 派生索引在 init 构建、Matrix 平铺拷贝（三索引切片钉死容量）
+    shape = ("func init()" in src
+             and "flat := make([]Breaking, matrixBreakingTotal)" in src
+             and "m.Breaking = flat[off : off+n : off+n]" in src
+             and "breakingModulesSnapshot = append(breakingModulesSnapshot, m.Path)" in src)
+    ok = once and consts and shape
+    _record("C6", ok, f"单源/平铺分配形态缺失：once={once} consts={consts} shape={shape}")
+
+
 CONSUMER_MAIN = textwrap.dedent("""
     package main
 
@@ -718,6 +739,8 @@ CASES = [
      case_C4_generated_go_compiles_and_is_race_free, ["C4"]),
     ("C5 破坏点属实：旧写法 oekit.Versions[...] 编译不过",
      case_C5_old_api_shape_no_longer_compiles, ["C5"]),
+    ("C6 生成产物单源化 + Matrix 平铺分配 + BreakingModules 预构建",
+     case_C6_single_source_and_flat_copy, ["C6"]),
     ("G1 #294：纯幽灵子路径 ⇒ 跳过不进 BOM（不硬失败）",
      case_G1_pure_ghost_subpath_not_enumerated, ["G1"]),
     ("G2 #294：幽灵 tag 跳过、同子路径回退真 tag（牙齿：旧写法选幽灵）",
@@ -804,7 +827,8 @@ def _mutate_exported_mutable_globals():
     """改造A 退回旧写法：把包内私有的快照改名成**导出的可变全局**。"""
     return _load_mutated("gmg_mut_exported", [
         ("var matrixSnapshot = []Module{", "var Matrix = []Module{"),
-        ("var versionsSnapshot = map[string]string{", "var Versions = map[string]string{"),
+        ("func Versions() map[string]string {",
+         "var Versions = map[string]string{}\\nfunc _unusedVersions() map[string]string {"),
     ])
 
 
@@ -819,8 +843,9 @@ def _mutate_ghost_not_skipped():
 def _mutate_version_gate_disabled():
     """裁决 1a 退回旧写法：--check 不校验 Version 常量（战报形态无门禁抓）。"""
     return _load_mutated("gmg_mut_version_gate", [(
-        "        if latest and version != latest:",
-        "        if False:  # 变异：Version 面不校验（v0.7.31-33 形态放行）",
+        "        if latest:\n            if cur_t is not None and lat_t is not None:",
+        "        if False:  # 变异：Version 面不校验（v0.7.31-33 形态放行）\n"
+        "            if cur_t is not None and lat_t is not None:",
     )])
 
 
