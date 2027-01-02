@@ -38,7 +38,6 @@ SHORT = {
     "kitex": "治理热更 · BizError 桥接 · xDS 熔断",
     "middleware": "标准栈 · contrib 桥接",
     "k8s": "客户端构建 · Lease 选主",
-    "workflow": "串行/并行/异步编排 · Hook",
     "httpx": "LB · 熔断/重试 · OTel 透传",
     "nns-endpoint": "per-service 熔断 · 换实例重试",
     "network": "WS/NATS/MQ · 连接工具",
@@ -48,14 +47,13 @@ SHORT = {
     "redisx": "客户端 · 缓存后端 · 分布式锁",
     "etcdx": "客户端 · Lease 注册发现 · 分布式锁",
     "data": "门面 · cached 编排 · 两级缓存",
-    "timertask": "分片定时 · 心跳续约",
     "logx": "统一门面 · 多后端 · Sink",
     "tracing": "OpenTelemetry · trace_id",
     "metrics": "Prometheus · 弹性指标族",
     "pkg": f"微工具集 {PKG_CLAIM_N} 合 1",  # N 从 DESC 派生（曾写死 23，与 31→33 一起过期）
     "kitx": "UUID/雪花 · 校验门面",
-    "concurrency": "GoSafe · singleflight · retry",
-    "core": "config · transport/chain · lifecycle",
+    "concurrency": "GoSafe · singleflight · retry · timertask",
+    "core": "config · transport · lifecycle · workflow",
 }
 
 PKG_SUBS = [  # pkg 芯片内的微库清单**节选**（完整 33 包清单以 DESC/README 为准；uidgen/validator 已拆至 kitx）
@@ -100,13 +98,13 @@ LAYERS = [  # 自顶向下；rows 显式分行（每行芯片从左到右），�
     # 基础库带（零 oekit 依赖的纯地基，18 仓 require 它）。整带对调保住 rows 结构
     # 与 ARROWS 同行相邻校验；对调后 dep_gate 展示带对账 ⚠ 归零。
     {"name": "应用引导 · 框架生态", "scheme": "indigo",
-     "rows": [["k8s", "workflow"],
+     "rows": [["k8s"],
               ["hertz", "bootstrap", "middleware", "kitex"]],
      "note": ["hertz.RunServer / kitex.RunServer → bootstrap 组合根",
               "统一组合与优雅关停：排空连接 → 释放资源"],
      "emph": {"bootstrap"}},
     {"name": "数据访问", "scheme": "amber",
-     "rows": [["gormx", "redisx", "etcdx", "data", "timertask"]]},
+     "rows": [["gormx", "redisx", "etcdx", "data"]]},
     {"name": "通信 · 服务治理", "scheme": "teal",
      "rows": [["httpx", "nns-endpoint", "network"],
               ["nns", "registry"]],

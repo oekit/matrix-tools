@@ -1,7 +1,7 @@
 ---
 name: oekit
 description: >-
-  在 Go 业务代码中使用/重构时选用 oekit 框架包的选型与用法入口（23 独立模块 + 21 嵌套 + 1 BOM 伞仓）。
+  在 Go 业务代码中使用/重构时选用 oekit 框架包的选型与用法入口（21 独立模块 + 20 嵌套 + 1 BOM 伞仓）。
   触发场景：限流/熔断/降载、分布式锁、缓存、日志、配置、出站 HTTP、RPC 服务、定时任务、错误处理、
   SSRF 防护、重试、指标追踪、ID 校验、CRUD、服务启动引导，或不确定该用哪个 oekit 模块/子包时。
   含场景选型表、全矩阵硬红线、pkg 子包速查索引。发版/tag/CHANGELOG 用 oekit-release；
@@ -10,7 +10,7 @@ description: >-
 
 # oekit 包选型与用法入口
 
-> oekit = Open Easy Kit：23 独立模块 + 21 嵌套模块 + 1 BOM 伞仓，依赖自底向上无环。
+> oekit = Open Easy Kit：21 独立模块 + 20 嵌套模块 + 1 BOM 伞仓，依赖自底向上无环。
 > 本 skill 由 `matrix-tools/scripts/gen_skill.py` 渲染——场景表/pkg 速查为手写数据、
 > 红线与模块索引为生成产物；修订请改 gen_skill.py 数据区（或 rules.py / matrix.py），勿手改本文件。
 
@@ -34,7 +34,7 @@ description: >-
 | 响应体自管的服务 | `middleware` | `StackConfig{DisableResponseWrap: true}` 一键（TraceID→Recovery→AccessLog）或 `MinimalMiddleware` 手拼 | Recovery 仍硬性要求（Hertz 无默认 PanicHandler） |
 | 健康检查 / K8s 就绪 | `bootstrap/healthz` + `hertz` | liveness/readiness 多 check 并发、panic 隔离；业务健康门过了再 `app.Ready()` | TCP 探活只证端口可建连，不证业务健康 |
 | K8s 客户端 / Lease 选主 | `k8s`（+`k8s/leaderelection`） | kubeconfig→KUBECONFIG→in-cluster 逐级回退；主备单活 OnStarted/StoppedLeading 回调 | 失权与 ctx 取消并存时失权优先上抛 ErrLostLeadership |
-| 组合式流程编排 | `workflow` | 串行/并行/异步/条件分支 + Hook AOP | — |
+| 组合式流程编排 | `core/workflow` | 串行/并行/异步/条件分支 + Hook AOP（2027-01-02 自独立仓 workflow 并回 core，子包路径 core/workflow） | — |
 | 实时消息通道（WebSocket 房间广播 / NATS） | `network/wsutil`（广播原语）+ `network/nats`（JetStream）；轻量连接与 MQ 抽象 `network/conn` `network/mq` | wsutil 房间广播背压安全（慢连接超时跳过，不拖死循环）+ 单连接有界 `Outbox`（唯一写者，慢消费者不阻塞发送方）；NATS 客户端嵌入式测试友好 | 只要轻量通信就用 network，别拉 httpx 的发现/熔断重语义；`Outbox` 满了**只报告不处置**——背压策略由调用方定 |
 
 ### 出站调用与弹性
@@ -57,7 +57,7 @@ description: >-
 | 分布式缓存 | `data/rediscache` / `redisx` | CacheAside 的 Redis 实现，管道化 MGet | `redis.Nil` 是未命中不是错误 |
 | 分布式锁 / 信号量 | `redisx/distlock` 或 `etcdx/distlock`（接口契约单源 `pkg/distlock`） | Locker/哨兵集/WithLock 定义在 `pkg/distlock` 一次（后端中立，errors.Is 跨包正确分类）；自动续期 `WithAutoRenew`；Semaphore ZSET 槽位 | `Renew` 返回 false = 锁丢失；Semaphore 无 Redis fail-fast 不降级 |
 | 泛型 CRUD / 防丢更新 | `gormx/crud`（HTTP 层 `hertz/crudh`） | `NewBaseService[T, ID, Req]`；repo 实现 `TxRepository` 则 Update 自动事务 + FOR UPDATE 行锁读 | afterUpdate 钩子失败整体回滚 |
-| 分片定时任务 | `timertask`（分布式加嵌套 `timertask/redis`） | 单机 `Scheduler`（cron 表达式复用 pkg/timex/cron，FakeClock 确定性断言）；分布式 RedisBackend + 可靠投递 | 可靠投递要接入生命周期才真正生效 |
+| 分片定时任务 | `concurrency/timertask`（分布式加嵌套 `concurrency/timertask/redis`） | 单机 `Scheduler`（cron 表达式复用 pkg/timex/cron，FakeClock 确定性断言）；分布式 RedisBackend + 可靠投递 | 可靠投递要接入生命周期才真正生效 |
 
 ### 流控与防护
 
@@ -97,7 +97,7 @@ description: >-
 - 响应体自管的服务：`go get github.com/oekit/middleware`
 - 健康检查 / K8s 就绪：`go get github.com/oekit/bootstrap github.com/oekit/hertz`
 - K8s 客户端 / Lease 选主：`go get github.com/oekit/k8s`
-- 组合式流程编排：`go get github.com/oekit/workflow`
+- 组合式流程编排：`go get github.com/oekit/core`
 - 实时消息通道（WebSocket 房间广播 / NATS）：`go get github.com/oekit/network`
 - 内部服务 HTTP 调用（发现+熔断+重试+LB）：`go get github.com/oekit/httpx github.com/oekit/nns`
 - 出站 SSRF 防护：`go get github.com/oekit/pkg github.com/oekit/httpx`
@@ -110,7 +110,7 @@ description: >-
 - 分布式缓存：`go get github.com/oekit/data github.com/oekit/redisx`
 - 分布式锁 / 信号量：`go get github.com/oekit/redisx github.com/oekit/etcdx github.com/oekit/pkg`
 - 泛型 CRUD / 防丢更新：`go get github.com/oekit/gormx github.com/oekit/hertz`
-- 分片定时任务：`go get github.com/oekit/timertask`
+- 分片定时任务：`go get github.com/oekit/concurrency`
 - 进程内限流 / 熔断 / 降载：`go get github.com/oekit/concurrency`
 - 分布式限流：`go get github.com/oekit/redisx`
 - HTTP 服务端过载保护：`go get github.com/oekit/middleware`

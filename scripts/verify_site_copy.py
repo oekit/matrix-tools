@@ -291,13 +291,13 @@ def check_ghost_roots(repos_dir: Path, counts: dict) -> list[str]:
     （见 scripts/matrix_scope.py：按 origin 归属判定）。
     ⇒ 外 org 的克隆不进 root_gomods、不进幽灵根判定；**本 org 未登记的目录仍判红**。
     """
-    from matrix import NON_MATRIX_ROOTS  # noqa: F811  局部导入避免顶层循环
+    from matrix import NON_MATRIX_ROOTS, FROZEN_ROOTS  # noqa: F811  局部导入避免顶层循环
     from matrix_scope import scoped_root_dirs, scoped_name
     problems: list[str] = []
     for p in scoped_root_dirs(repos_dir):
         # 改名前残留克隆（authx → kitx）按**现名**判定归属（matrix-tools#396）
         name = scoped_name(p)
-        if name in MODULES or name == BOM_REPO or name in NON_MATRIX_ROOTS:
+        if name in MODULES or name == BOM_REPO or name in NON_MATRIX_ROOTS or name in FROZEN_ROOTS:
             continue
         problems.append(f"{p.name}/ 有根 go.mod 但不在矩阵 MODULES 里"
                         f"（矩阵外的幽灵根模块；{_fmt_counts(counts)}）")

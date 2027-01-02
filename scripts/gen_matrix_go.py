@@ -61,6 +61,7 @@ SKIP_NESTED = {
     ("data", "all"),                      # v0.5.0 起 retract（目录已删）
     ("kitex", "cmd/thrift2openapi"),      # 2027-01 并回根模块（依赖增量 0；go.mod 删除）
     ("hertz", "validatorh"),              # 2027-01 并回根模块（依赖增量 0；go.mod 删除）
+    ("registry", "nacosimpl"),            # 2027-01-02 并回 registry/nacos（registry#456；旧嵌套 tag 还在，不再进 BOM）
 }
 NESTED_ONLY_TAGS = re.compile(r"^((?:[^/]+/)*[^/]+)/v\d+\.\d+\.\d+$")
 

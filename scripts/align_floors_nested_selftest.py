@@ -104,10 +104,10 @@ def check_nested_tag_prefix_is_full_subpath() -> None:
 
     cases = {
         "github.com/oekit/logx/hlog": "hlog",
-        "github.com/oekit/registry/nacosimpl": "nacosimpl",
+        "github.com/oekit/registry/nacos": "nacos",
         "github.com/oekit/bootstrap/nacos": "nacos",
         "github.com/oekit/bootstrap/obs": "obs",
-        "github.com/oekit/timertask/redis": "redis",
+        "github.com/oekit/concurrency/timertask/redis": "timertask/redis",
         "github.com/oekit/kitex/observability/tracing/instrumentation/kitexotel":
             "observability/tracing/instrumentation/kitexotel",
         "github.com/oekit/kitex/istio": "istio",
